@@ -458,3 +458,21 @@ fn labs_turns_off_every_way_to_the_project_agent_and_nothing_else() {
         assert!(!asks_the_project_agent(method), "{method}");
     }
 }
+
+/// The routine's limits stand before the API's earliest routes, not only
+/// the match: `pair`, answered before the method list is even checked, is
+/// as refused to a routine as any write.
+#[test]
+fn the_routines_limits_stand_before_every_route_of_the_api() {
+    let asked = |origin: Value| {
+        answer(
+            None,
+            &json!({ "method": "pair", "cwd": "/", "turnOrigin": origin }).to_string(),
+        )
+    };
+    let refused = asked(json!("routine"));
+    assert!(refused.contains("a routine's turn"), "{refused}");
+    // The person's own pairing is asked of no project and answered as ever.
+    let theirs = asked(Value::Null);
+    assert!(!theirs.contains("a routine's turn"), "{theirs}");
+}

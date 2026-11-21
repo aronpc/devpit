@@ -196,6 +196,10 @@ pub(crate) fn shows_activity(method: &str) -> bool {
 }
 
 fn respond(app: Option<&AppHandle>, asked: &Asked) -> Result<Value, String> {
+    // Before any route: a routine's limits are the door's, not the tool
+    // list its turn was started with — a route called by name meets them
+    // the same as one offered as a tool.
+    crate::routine_limits::may_ask(asked.turn_origin.as_deref(), &asked.method)?;
     if asked.method == "methods" {
         return Ok(json!(METHODS.as_slice()));
     }
