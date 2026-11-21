@@ -10,8 +10,8 @@ use std::path::Path;
 
 use devpit_core::Store;
 use devpit_rpc::{
-    ErrorCode, Project, ProposedReminder, Routine, RoutineKind, RpcError, Schedule, ScheduleKind,
-    ScheduleProposal, ScheduleState, Schedules,
+    ErrorCode, Project, ProposedReminder, RoutineKind, RpcError, Schedule, ScheduleKind,
+    ScheduleProposal, ScheduleState, Schedules, Warning,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -34,7 +34,7 @@ const ZONE: &str = "zone";
 pub(crate) struct Kept {
     pub id: String,
     #[serde(flatten)]
-    pub routine: Routine,
+    pub routine: Warning,
     #[serde(default)]
     pub paused: bool,
     #[serde(default)]
@@ -54,7 +54,7 @@ pub(crate) fn title_of(kind: RoutineKind) -> &'static str {
 
 /// The first moment after `after` that `routine` runs: its minute, on one of
 /// its days, at its offset.
-pub(crate) fn next_run(routine: &Routine, after: i64) -> i64 {
+pub(crate) fn next_run(routine: &Warning, after: i64) -> i64 {
     let offset = i64::from(routine.offset_minutes) * 60;
     let day = (after + offset).div_euclid(86_400);
     (0..=7)
@@ -67,7 +67,7 @@ pub(crate) fn next_run(routine: &Routine, after: i64) -> i64 {
 }
 
 /// Why `routine` cannot be kept, if it cannot.
-fn invalid(routine: &Routine) -> Option<&'static str> {
+fn invalid(routine: &Warning) -> Option<&'static str> {
     if routine.minute >= 24 * 60 {
         return Some("a routine runs at a time of the day");
     }
@@ -137,6 +137,7 @@ pub(crate) fn listed(store: &Store, here: &Project, projects: &[Project], now: i
                 (None, None) => ScheduleState::Waiting,
             },
             last_run: row.reminded_at.map(|at| at as f64),
+            runs: None,
             id: row.card_id,
             title: row.title,
             project_id: Some(row.project_id),
@@ -156,6 +157,7 @@ pub(crate) fn listed(store: &Store, here: &Project, projects: &[Project], now: i
         },
         last_run: kept.last_run.map(|at| at as f64),
         routine: Some(kept.routine),
+        runs: None,
     });
     let mut schedules: Vec<Schedule> = routines.chain(reminders).collect();
     schedules.sort_by(|a, b| {
@@ -172,7 +174,7 @@ pub(crate) fn listed(store: &Store, here: &Project, projects: &[Project], now: i
 pub(crate) fn saved(
     all: &mut Vec<Kept>,
     id: Option<&str>,
-    routine: Routine,
+    routine: Warning,
     now: i64,
 ) -> Result<String, RpcError> {
     if let Some(why) = invalid(&routine) {
@@ -318,7 +320,7 @@ pub async fn schedule_routine_save(
     app: AppHandle,
     project_id: String,
     id: Option<String>,
-    routine: Routine,
+    routine: Warning,
 ) -> Result<Schedules, RpcError> {
     crate::off_main::blocking(move || {
         let (store, here, projects) = opened(&project_id)?;
@@ -548,7 +550,7 @@ pub(crate) fn proposed(
             .orchestrator_settings(folder)
             .map(|all| all[ZONE].clone())
             .unwrap_or_default();
-        let routine = Routine {
+        let routine = Warning {
             kind,
             minute,
             days,

@@ -86,6 +86,8 @@ pub enum TurnFrom {
     Remote,
     /// The chat paired with devpit on a channel, by the channel's id.
     Channel { id: String },
+    /// A routine the person set, by its id: the routine's own turn.
+    Routine { id: String },
 }
 
 /// A file the person put in front of the agent.

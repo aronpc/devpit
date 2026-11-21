@@ -1,4 +1,4 @@
-use devpit_rpc::{LiveSession, PendingPrompt, PromptOption, Routine, RoutineKind};
+use devpit_rpc::{LiveSession, PendingPrompt, PromptOption, RoutineKind, Warning};
 
 use super::{beats, carried, due, news, notices, stuck, told, Finding};
 use crate::channels::Action;
@@ -38,7 +38,7 @@ fn the_heartbeat_is_silent_when_nothing_needs_attention_and_speaks_once_when_som
 
 #[test]
 fn a_routine_runs_at_its_time_once_and_not_while_paused() {
-    let routine = Routine {
+    let routine = Warning {
         kind: RoutineKind::Ci,
         minute: 9 * 60,
         days: Vec::new(),

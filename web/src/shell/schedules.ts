@@ -1,4 +1,4 @@
-import type { Routine, RoutineKind, Schedule, ScheduleState } from '../gen/bindings'
+import type { RoutineKind, Schedule, ScheduleState, Warning } from '../gen/bindings'
 import { formatDate } from '../i18n/format'
 
 /* What the Schedules pane says about a row, apart from how it draws it. */
@@ -17,7 +17,7 @@ const STATES: Record<ScheduleState, string> = { waiting: 'Waiting', due: 'Went o
 export const stateSaid = (state: ScheduleState): string => STATES[state]
 
 /** Whether it repeats, and when: a reminder goes off once. */
-export function repeatSaid(routine: Routine | null): string {
+export function repeatSaid(routine: Warning | null): string {
   if (!routine) return 'Once'
   const days = [...new Set(routine.days)].sort()
   if (days.length === 0 || days.length === 7) return 'Every day'

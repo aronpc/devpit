@@ -162,8 +162,9 @@ pub use run_attempt::RunAttempt;
 pub use run_switch::{RunSwitchOptions, RunSwitchProfile};
 pub use runs::{ProjectRun, RunCursor, RunsPage, RunsQuery};
 pub use schedule::{
-    AssistantMode, Briefing, Heartbeat, ProposedReminder, Routine, RoutineKind, Schedule,
-    ScheduleKind, ScheduleProposal, ScheduleState, Schedules,
+    AssistantMode, Briefing, Cadence, Heartbeat, Kept, ProposedReminder, Routine, RoutineKind,
+    RoutineRuns, Schedule, ScheduleKind, ScheduleProposal, ScheduleState, Schedules, Warning,
+    LEAST_INTERVAL_MINUTES, MOST_RUNS_A_DAY,
 };
 pub use search::{SearchFile, SearchHits, SearchLine};
 pub use session::{

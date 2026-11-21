@@ -523,6 +523,7 @@ fn devpits_turns_go_to_the_conversation_on_the_account_spoken_as_now() {
         cost_usd: 0.0,
         last_at: 0.0,
         cwd: None,
+        routine: None,
         marks: Default::default(),
     };
     let newest_first = vec![

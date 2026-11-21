@@ -26,6 +26,9 @@ pub struct Thread {
     /// The folder its turns run in, when it is not the project's own.
     #[serde(default)]
     pub cwd: Option<String>,
+    /// The routine that started this conversation, by id, when one did.
+    #[serde(default)]
+    pub routine: Option<String>,
     #[serde(default)]
     pub marks: ConversationMarks,
 }

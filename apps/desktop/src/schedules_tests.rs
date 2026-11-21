@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use devpit_core::Store;
-use devpit_rpc::{Project, Routine, RoutineKind, ScheduleKind, ScheduleState};
+use devpit_rpc::{Project, RoutineKind, ScheduleKind, ScheduleState, Warning};
 use serde_json::json;
 
 use super::{
@@ -12,8 +12,8 @@ use super::{
 const FRIDAY: i64 = 1_794_528_000;
 const HOUR: i64 = 3_600;
 
-fn nine_in_sao_paulo(days: Vec<u32>) -> Routine {
-    Routine {
+fn nine_in_sao_paulo(days: Vec<u32>) -> Warning {
+    Warning {
         kind: RoutineKind::Morning,
         minute: 9 * 60,
         days,

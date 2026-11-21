@@ -17,6 +17,7 @@ const routine: Schedule = {
   routine: { kind: 'morning', minute: 540, days: [1, 2, 3, 4, 5], zone: 'America/Sao_Paulo', offsetMinutes: -180 },
   state: 'waiting',
   lastRun: null,
+  runs: null,
 }
 const reminder: Schedule = {
   id: 'card_9',
@@ -29,6 +30,7 @@ const reminder: Schedule = {
   routine: null,
   state: 'due',
   lastRun: AT + 3600,
+  runs: null,
 }
 const listed: Schedules = {
   schedules: [routine, reminder],

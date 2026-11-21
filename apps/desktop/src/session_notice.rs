@@ -115,6 +115,9 @@ pub(crate) fn notices(from: Option<&TurnFrom>, since: Option<&str>, prompt: &str
     let origin = from.and_then(|from| match from {
         TurnFrom::Remote => Some(devpit_agentcli::person::FROM_THE_REMOTE.to_owned()),
         TurnFrom::Channel { id } => devpit_agentcli::person::from_channel(id),
+        TurnFrom::Routine { id } => Some(devpit_agentcli::person::by_devpit(&format!(
+            "the routine {id}'s turn, as the person scheduled it"
+        ))),
     });
     origin
         .as_deref()

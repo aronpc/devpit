@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import type { Routine, RoutineKind, Schedule, ScheduleProposal, Schedules } from '../gen/bindings'
+import type { RoutineKind, Schedule, ScheduleProposal, Schedules, Warning } from '../gen/bindings'
 import { clock, minutes, offsetNow } from './channelRules'
 import { ask, type Asked, commands } from './live'
 import { DAYS, fromInput, localInput, repeatSaid, ROUTINES, stateSaid, whenSaid, whereSaid, zoneNow } from './schedules'
@@ -47,7 +47,7 @@ export function SchedulesPane(): React.JSX.Element {
         : then(() => ask(() => commands.cardSetDue(row.projectId ?? hereId, row.id, null, false))),
     resolve: (row: Schedule) => then(() => ask(() => commands.reminderDone(row.id))),
     retime: (row: Schedule, at: number) => then(() => ask(() => commands.cardSetDue(row.projectId ?? hereId, row.id, at, true))),
-    routine: (id: string | null, routine: Routine) => void ask(() => commands.scheduleRoutineSave(hereId, id, routine)).then(took),
+    routine: (id: string | null, routine: Warning) => void ask(() => commands.scheduleRoutineSave(hereId, id, routine)).then(took),
     decide: (proposal: ScheduleProposal, add: boolean) => void ask(() => commands.scheduleProposal(hereId, proposal.id, add, zoneNow(), offsetNow())).then(took),
   }
   const places = projects.filter((one) => one.id === hereId || linked.includes(one.id))
@@ -90,7 +90,7 @@ interface Acts {
   remove: (row: Schedule) => void
   resolve: (row: Schedule) => void
   retime: (row: Schedule, at: number) => void
-  routine: (id: string | null, routine: Routine) => void
+  routine: (id: string | null, routine: Warning) => void
 }
 
 function Row({ row, act }: { row: Schedule; act: Acts }): React.JSX.Element {
@@ -124,7 +124,7 @@ function Row({ row, act }: { row: Schedule; act: Acts }): React.JSX.Element {
   )
 }
 
-function RoutineForm({ routine, onSave, onCancel }: { routine?: Routine; onSave: (routine: Routine) => void; onCancel: () => void }): React.JSX.Element {
+function RoutineForm({ routine, onSave, onCancel }: { routine?: Warning; onSave: (routine: Warning) => void; onCancel: () => void }): React.JSX.Element {
   const [kind, setKind] = useState<RoutineKind>(routine?.kind ?? 'morning')
   const [time, setTime] = useState(clock(routine?.minute ?? 9 * 60))
   const [days, setDays] = useState<number[]>(routine?.days ?? [1, 2, 3, 4, 5])
