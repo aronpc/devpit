@@ -169,8 +169,8 @@ impl<'de> Deserialize<'de> for Routine {
 }
 
 /// The most runs one orchestrator's routines make in a day: at five minutes
-/// apart, a day is full — past this the routines hold until the zone's next
-/// day, and the screen says so.
+/// apart, a day is full — past this the routines hold until the next day of
+/// the window's zone, and the screen says so.
 pub const MOST_RUNS_A_DAY: u32 = 288;
 
 /// The shortest interval a routine runs at, which is what makes
@@ -204,10 +204,11 @@ pub struct RoutineRuns {
     pub pending: bool,
     /// Runs that failed since the last one that did not.
     pub failures: u32,
-    /// Runs so far today, counted in the routine's zone's day.
+    /// Runs so far today, counted in the window's zone's day — the
+    /// orchestrator's one day, whatever zone a routine is timed in.
     pub today: u32,
     /// The day's ceiling ([`MOST_RUNS_A_DAY`]) was reached: no more runs
-    /// until the zone's tomorrow.
+    /// until tomorrow.
     pub capped: bool,
     /// The conversations this routine started, by id.
     pub conversations: Vec<String>,

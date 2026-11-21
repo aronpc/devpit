@@ -6,9 +6,9 @@
 //! Pauses come before everything: devpit's own pause holds every letter
 //! and moves no due time, and a paused routine holds its own, so what came
 //! due under either is one execution when it lifts. A busy delivery waits
-//! and counts nothing; a letter that never left keeps its pending and
-//! counts a failure; a turn that ran closes the run where it landed —
-//! [`crate::routine_runs`] holds what each ending does.
+//! and counts nothing; a letter that never left keeps its pending, counts
+//! a failure and gives its slot back; a turn that ran closes the run
+//! where it landed — [`crate::routine_runs`] holds what each ending does.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};

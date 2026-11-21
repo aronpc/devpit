@@ -1,12 +1,13 @@
 //! A routine's durable runs: the one pending execution, whole on disk
 //! before any handoff; the day's ceiling over the orchestrator's summed
-//! runs, in the routine's zone's day; and the failures in a row that
-//! pause a routine.
+//! runs and held slots, in the window's zone's day; and the failures in a
+//! row that pause a routine.
 
 use devpit_core::Store;
 use devpit_rpc::{Cadence, Kept, Routine, MOST_RUNS_A_DAY};
 
 use super::{errored, keep, opened, read, seen, succeeded, unhanded};
+use crate::routine_delivery::{landed, letters};
 use crate::routine_history;
 use crate::routine_schedule::saved;
 
@@ -33,6 +34,28 @@ fn every_five() -> Vec<Kept> {
         Routine::Prompt {
             prompt: "Read the CI of every open pull request and tell me what fails.".to_owned(),
             cadence: Cadence::Interval { every_minutes: 5 },
+        },
+        FRIDAY,
+    )
+    .expect("saved");
+    all
+}
+
+/// One free prompt at a fixed time in a zone of its own, nine hours off
+/// the window's: the day it counts in is not its zone's to turn.
+fn tokyo_fixed() -> Vec<Kept> {
+    let mut all = Vec::new();
+    saved(
+        &mut all,
+        None,
+        Routine::Prompt {
+            prompt: "Read what the Tokyo morning CI left overnight.".to_owned(),
+            cadence: Cadence::Fixed {
+                minute: 9 * 60,
+                days: Vec::new(),
+                zone: "Asia/Tokyo".to_owned(),
+                offset_minutes: 540,
+            },
         },
         FRIDAY,
     )
@@ -212,4 +235,156 @@ fn three_consecutive_failed_executions_pause_the_routine_and_a_success_resets_th
     succeeded(&mut runs, &mut history, &mut all[0], ZONE, resumed);
     assert!(!all[0].paused);
     assert_eq!(runs.of[&id].failures, 0);
+}
+
+#[test]
+fn two_due_routines_cannot_both_take_the_last_slot_of_the_day() {
+    let (dir, store) = state();
+    let folder = dir.path();
+    let mut all = every_five();
+    all.append(&mut every_five());
+    all.append(&mut every_five());
+    let mut runs = read(&store, folder);
+    let mut history = routine_history::read(&store, folder);
+
+    // One slot left in the day: 287 delivered of the 288 there are.
+    let within = FRIDAY + 12 * HOUR;
+    for _ in 0..MOST_RUNS_A_DAY - 1 {
+        opened(&store, folder, &mut runs, &all[0], ZONE, within)
+            .expect("opened")
+            .expect("a pending");
+        succeeded(&mut runs, &mut history, &mut all[0], ZONE, within);
+    }
+    assert_eq!(runs.day.count, MOST_RUNS_A_DAY - 1);
+
+    // Two routines due in one tick: one letter takes the last slot, the
+    // other holds — opening them both is how a day reaches 289.
+    let ones = letters(&store, folder, &all[1..], &mut runs, ZONE, false, within).expect("read");
+    assert_eq!(ones.len(), 1, "one slot was left, and one routine took it");
+    succeeded(&mut runs, &mut history, &mut all[1], ZONE, within);
+    assert_eq!(
+        runs.day.count, MOST_RUNS_A_DAY,
+        "the delivered run closed onto the ceiling"
+    );
+
+    // The held routine still waits: nothing more is delivered today.
+    let again = letters(&store, folder, &all[1..], &mut runs, ZONE, false, within).expect("read");
+    assert!(again.is_empty(), "no 289th slot is taken");
+    assert!(
+        runs.of
+            .get(&all[2].id)
+            .is_none_or(|one| one.pending.is_none()),
+        "the held routine opened nothing"
+    );
+}
+
+#[test]
+fn switching_between_zones_never_resets_the_days_count() {
+    let (dir, store) = state();
+    let folder = dir.path();
+    let mut interval = every_five();
+    let mut fixed = tokyo_fixed();
+    let mut runs = read(&store, folder);
+    let mut history = routine_history::read(&store, folder);
+    let within = FRIDAY + 12 * HOUR;
+
+    // Three delivered runs of the interval routine — the window's zone.
+    for _ in 0..3 {
+        opened(&store, folder, &mut runs, &interval[0], ZONE, within)
+            .expect("opened")
+            .expect("a pending");
+        succeeded(&mut runs, &mut history, &mut interval[0], ZONE, within);
+    }
+    assert_eq!(runs.day.count, 3);
+
+    // The fixed routine, timed in Tokyo, delivers: the same day counts
+    // it — the ceiling is the orchestrator's, and its zone's day is not
+    // the one that turns.
+    opened(&store, folder, &mut runs, &fixed[0], ZONE, within)
+        .expect("opened")
+        .expect("a pending");
+    succeeded(&mut runs, &mut history, &mut fixed[0], ZONE, within);
+    assert_eq!(
+        runs.day.count, 4,
+        "a run timed in another zone counts on the same day"
+    );
+
+    // And back to the interval's: still the same day, still counting.
+    opened(&store, folder, &mut runs, &interval[0], ZONE, within)
+        .expect("opened")
+        .expect("a pending");
+    succeeded(&mut runs, &mut history, &mut interval[0], ZONE, within);
+    assert_eq!(runs.day.count, 5, "switching back keeps the count");
+}
+
+#[test]
+fn a_delivery_that_never_left_gives_its_slot_back() {
+    let (dir, store) = state();
+    let folder = dir.path();
+    let mut all = every_five();
+    all.append(&mut every_five());
+    all.append(&mut every_five());
+    let mut runs = read(&store, folder);
+    let mut history = routine_history::read(&store, folder);
+
+    // One slot left in the day, taken by the second routine's execution.
+    let within = FRIDAY + 12 * HOUR;
+    for _ in 0..MOST_RUNS_A_DAY - 1 {
+        opened(&store, folder, &mut runs, &all[0], ZONE, within)
+            .expect("opened")
+            .expect("a pending");
+        succeeded(&mut runs, &mut history, &mut all[0], ZONE, within);
+    }
+    crate::schedules::keep_routines(&store, folder, &all).expect("kept");
+    let pending = opened(&store, folder, &mut runs, &all[1], ZONE, within)
+        .expect("opened")
+        .expect("the last slot");
+
+    // The letter never left: no turn ran, and the slot goes back to the day.
+    landed(&store, folder, ZONE, &all[1].id, None, within + MINUTE).expect("landed");
+    let mut runs = read(&store, folder);
+    let mut history = routine_history::read(&store, folder);
+
+    // A third routine, due in the same day, takes the slot back — and
+    // closes the day at the ceiling, not past it.
+    opened(
+        &store,
+        folder,
+        &mut runs,
+        &all[2],
+        ZONE,
+        within + 2 * MINUTE,
+    )
+    .expect("opened")
+    .expect("the given-back slot");
+    succeeded(
+        &mut runs,
+        &mut history,
+        &mut all[2],
+        ZONE,
+        within + 2 * MINUTE,
+    );
+    assert_eq!(runs.day.count, MOST_RUNS_A_DAY);
+
+    // The failed letter's retry waits for a slot: nothing more opens
+    // today, and the pending it keeps is the same turn.
+    assert!(
+        opened(
+            &store,
+            folder,
+            &mut runs,
+            &all[1],
+            ZONE,
+            within + 3 * MINUTE
+        )
+        .expect("opened")
+        .is_none(),
+        "the retry waits for a slot of its own"
+    );
+    let kept = runs.of[&all[1].id]
+        .pending
+        .as_ref()
+        .expect("the same turn waits");
+    assert_eq!(kept.attempt, pending.attempt);
+    assert_eq!(kept.conversation, pending.conversation);
 }

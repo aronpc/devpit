@@ -6012,11 +6012,14 @@ export type RoutineRuns = {
 	pending: boolean,
 	/**  Runs that failed since the last one that did not. */
 	failures: number,
-	/**  Runs so far today, counted in the routine's zone's day. */
+	/**
+	 *  Runs so far today, counted in the window's zone's day — the
+	 *  orchestrator's one day, whatever zone a routine is timed in.
+	 */
 	today: number,
 	/**
 	 *  The day's ceiling ([`MOST_RUNS_A_DAY`]) was reached: no more runs
-	 *  until the zone's tomorrow.
+	 *  until tomorrow.
 	 */
 	capped: boolean,
 	/**  The conversations this routine started, by id. */

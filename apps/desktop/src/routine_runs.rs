@@ -4,30 +4,32 @@
 //!
 //! What a pending execution is, and what each ending does to it:
 //!
-//! | the turn            | the pending    | failures | the day |
-//! |--------------------|----------------|----------|---------|
-//! | runs (busy)        | waits          | waits    | waits   |
-//! | never arrived      | stays, retried | counts   | —       |
-//! | arrived, errored   | done           | counts   | counts  |
-//! | arrived, answered  | done           | resets   | counts  |
+//! | the turn            | the pending    | failures | the day's slot |
+//! |--------------------|----------------|----------|----------------|
+//! | runs (busy)        | waits          | waits    | held           |
+//! | never arrived      | stays, retried | counts   | given back     |
+//! | arrived, errored   | done           | counts   | counted        |
+//! | arrived, answered  | done           | resets   | counted        |
 //!
 //! The pending is written whole — its due, its conversation, its attempt —
 //! before the handoff, so a crash cannot deliver one turn twice: a retry
 //! is the same turn in the same conversation, and only the next execution
 //! opens another. `next_at` moves only once the prompt was delivered;
 //! until then the routine stays due, and every due that comes while one
-//! waits merges into it. The day counts every delivered run of the
-//! orchestrator's routines in the delivering routine's zone, and at
-//! [`MOST_RUNS_A_DAY`] nothing more is delivered until the zone's
-//! tomorrow — a stop the kept state holds for the screen to read. Three
-//! failed runs in a row pause the routine; a run that answers resets
-//! them.
+//! waits merges into it. The day is the orchestrator's own, in the
+//! window's zone — whatever zone a routine is timed in, switching zones
+//! is not a new day — and it counts every delivered run plus a held slot
+//! for every execution opened and not yet settled: at
+//! [`MOST_RUNS_A_DAY`] the day is full and nothing more is delivered
+//! until tomorrow — a stop the kept state holds for the screen to read.
+//! Three failed runs in a row pause the routine; a run that answers
+//! resets them.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use devpit_core::Store;
-use devpit_rpc::{Cadence, Kept, Routine, RoutineRuns, RpcError, MOST_RUNS_A_DAY};
+use devpit_rpc::{Kept, RoutineRuns, RpcError, MOST_RUNS_A_DAY};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -51,16 +53,19 @@ pub(crate) struct Pending {
     /// The handoff's own id, on disk before the handoff: a turn already
     /// delivered is not delivered twice after a crash.
     pub attempt: String,
+    /// The day this execution's delivery holds a slot of, in the window's
+    /// zone: taken when it opens, given back only by a handoff that never
+    /// left, counted when the turn it delivered settles.
+    pub slot: Option<i64>,
 }
 
-/// The orchestrator's day, in a routine's zone: every delivered run of
-/// its routines, summed, held against the day's ceiling.
+/// The orchestrator's day, in the window's zone: one day for every
+/// routine of the orchestrator, whatever zone each is timed in — the
+/// ceiling is the orchestrator's, and switching zones is not a new day.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct Day {
-    /// The zone the day was counted in, as the routine was timed in it.
-    pub zone: String,
-    /// The day, since the epoch, in that zone.
+    /// The day, since the epoch, in the window's zone.
     pub day: i64,
     /// Delivered runs so far that day.
     pub count: u32,
@@ -97,55 +102,29 @@ pub(crate) fn keep(store: &Store, folder: &Path, runs: &Runs) -> Result<(), RpcE
     Ok(store.set_orchestrator_setting(folder, KEPT, json!(runs))?)
 }
 
-/// The zone a routine's day is counted in: the one its time is set in —
-/// an interval has none of its own, and counts in the window's.
-fn zone_of(routine: &Routine, window: (&str, i32)) -> (String, i32) {
-    match routine {
-        Routine::Warning {
-            zone,
-            offset_minutes,
-            ..
-        }
-        | Routine::Prompt {
-            cadence:
-                Cadence::Fixed {
-                    zone,
-                    offset_minutes,
-                    ..
-                },
-            ..
-        } => (zone.clone(), *offset_minutes),
-        Routine::Prompt {
-            cadence: Cadence::Interval { .. },
-            ..
-        } => (window.0.to_owned(), window.1),
-    }
-}
-
 /// The day `at` is in a zone `offset_minutes` from UTC.
 fn day_in(offset_minutes: i32, at: i64) -> i64 {
     (at + i64::from(offset_minutes) * 60).div_euclid(86_400)
 }
 
-/// The day turns for `runs` as the delivering routine is timed: a new
-/// zone day starts the count over, which is the cap lifting.
-fn turned(runs: &mut Runs, zone: (&str, i32), now: i64) {
-    let day = day_in(zone.1, now);
-    if runs.day.zone != zone.0 || runs.day.day != day {
-        runs.day = Day {
-            zone: zone.0.to_owned(),
-            day,
-            count: 0,
-        };
+/// The day turns for `runs` in the window's zone: a new day starts the
+/// count over, which is the cap lifting. The zone a routine is timed in
+/// does not turn it — the day is the orchestrator's, not the routine's.
+fn turned(runs: &mut Runs, window: (&str, i32), now: i64) {
+    let day = day_in(window.1, now);
+    if runs.day.day != day {
+        runs.day = Day { day, count: 0 };
     }
 }
 
 /// One routine's time came: its one durable pending — the conversation
 /// and attempt a retry reuses, with every due that came while it waited
 /// merged into it. The pending is on disk before this returns, ahead of
-/// any handoff. None when the routine is paused or the orchestrator's
-/// day, in this routine's zone, is at its ceiling: nothing more is
-/// delivered until the zone's tomorrow, and what was kept says so.
+/// any handoff, holding one of the day's slots: the day's delivered runs
+/// and held slots together stay under [`MOST_RUNS_A_DAY`], so two
+/// routines due in one tick cannot both take the last. None when the
+/// routine is paused or the day is full: nothing more is delivered until
+/// tomorrow, and what was kept says so.
 pub(crate) fn opened(
     store: &Store,
     folder: &Path,
@@ -157,20 +136,39 @@ pub(crate) fn opened(
     if kept.paused {
         return Ok(None);
     }
-    let zone = zone_of(&kept.routine, window);
-    turned(runs, (&zone.0, zone.1), now);
-    if runs.day.count >= MOST_RUNS_A_DAY {
+    turned(runs, window, now);
+    let day = runs.day.day;
+    // The slots the day holds: one for every execution opened and not
+    // yet settled, waiting to deliver or already out. A handoff that
+    // never left has given its slot back.
+    let held = runs
+        .of
+        .values()
+        .filter(|one| one.pending.as_ref().is_some_and(|p| p.slot == Some(day)))
+        .count() as u32;
+    // This routine's own execution may hold the slot already: a retry is
+    // the same turn, and does not take a second one.
+    let holds = runs
+        .of
+        .get(&kept.id)
+        .and_then(|one| one.pending.as_ref())
+        .is_some_and(|p| p.slot == Some(day));
+    if !holds && runs.day.count + held >= MOST_RUNS_A_DAY {
         // Kept as it stands: the screen reads the stop off what is on disk.
         return Ok(None);
     }
     let one = runs.of.entry(kept.id.clone()).or_default();
     // A pending already there is the one execution: it keeps the earliest
-    // due, and its conversation and attempt, for the retry.
-    let pending = one.pending.clone().unwrap_or_else(|| Pending {
+    // due, and its conversation and attempt, for the retry — and holds
+    // the day's slot, the one a handoff that never left gave back and it
+    // takes again when it goes.
+    let mut pending = one.pending.clone().unwrap_or_else(|| Pending {
         due_at: now,
         conversation: ulid::Ulid::generate().to_string().to_lowercase(),
         attempt: ulid::Ulid::generate().to_string().to_lowercase(),
+        slot: None,
     });
+    pending.slot = Some(day);
     one.pending = Some(pending.clone());
     keep(store, folder, runs)?;
     Ok(Some(pending))
@@ -178,11 +176,16 @@ pub(crate) fn opened(
 
 /// The handoff failed on the way: the pending stays as it is — the same
 /// conversation, the same attempt, a retry is the same turn — and the
-/// failure counts. The third in a row pauses the routine.
+/// failure counts. The slot it held goes back to the day, for whichever
+/// routine runs next; the retry takes one when it goes. The third
+/// failure in a row pauses the routine.
 pub(crate) fn unhanded(runs: &mut Runs, kept: &mut Kept) {
     let Some(one) = runs.of.get_mut(&kept.id) else {
         return;
     };
+    if let Some(pending) = one.pending.as_mut() {
+        pending.slot = None;
+    }
     one.failures += 1;
     if one.failures >= MOST_FAILED_RUNS {
         // Paused, a routine holds nothing: what waited is dropped, and
@@ -220,9 +223,9 @@ pub(crate) fn succeeded(
 }
 
 /// One delivered turn, whatever it answered: the pending is done and its
-/// conversation is history, the day counts one delivered run in the
-/// routine's zone, and `next_at` moves — the prompt was delivered.
-/// `failed` says whether the streak of failed runs grew or reset.
+/// conversation is history, the day counts one delivered run, and
+/// `next_at` moves — the prompt was delivered. `failed` says whether the
+/// streak of failed runs grew or reset.
 fn closed(
     runs: &mut Runs,
     history: &mut All,
@@ -231,8 +234,7 @@ fn closed(
     now: i64,
     failed: bool,
 ) {
-    let zone = zone_of(&kept.routine, window);
-    turned(runs, (&zone.0, zone.1), now);
+    turned(runs, window, now);
     runs.day.count += 1;
     if let Some(one) = runs.of.get_mut(&kept.id) {
         if let Some(pending) = one.pending.take() {
@@ -249,8 +251,8 @@ fn closed(
 
 /// How a routine's runs stand for the person: the pending execution that
 /// waits, the failures in a row, the orchestrator's delivered runs today
-/// against the day's ceiling in the routine's zone, and the conversations
-/// its delivered runs became.
+/// against the day's ceiling, and the conversations its delivered runs
+/// became.
 pub(crate) fn seen(
     runs: &Runs,
     history: &All,
@@ -258,8 +260,7 @@ pub(crate) fn seen(
     window: (&str, i32),
     now: i64,
 ) -> RoutineRuns {
-    let zone = zone_of(&kept.routine, window);
-    let counted = runs.day.zone == zone.0 && runs.day.day == day_in(zone.1, now);
+    let counted = runs.day.day == day_in(window.1, now);
     let one = runs.of.get(&kept.id);
     RoutineRuns {
         pending: one.is_some_and(|one| one.pending.is_some()),
