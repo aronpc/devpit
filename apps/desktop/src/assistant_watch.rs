@@ -6,7 +6,9 @@
 //! The heartbeat speaks only when it found something it did not say at its
 //! last beat: nothing found is silence, and a thing still there is said once.
 //! What it and the routines say goes to the bell, the person's channels and,
-//! when devpit is behind, the system. Nothing here starts work.
+//! when devpit is behind, the system. A free prompt is the one thing that
+//! starts work: its due run is handed to the session bus as the routine's
+//! own turn ([`crate::routine_delivery`]).
 
 use std::path::Path;
 use std::time::Duration;
@@ -432,6 +434,21 @@ fn tick(app: &AppHandle, now: i64) {
             }
             let _ = app.emit(crate::schedules::CHANGED, &here.id);
         }
+        // A free prompt is not told as a notice: its due run is the
+        // routine's own turn, a letter the session bus delivers in the
+        // conversation its execution opened. A pause holds every letter and
+        // moves no due time, so what came due under one is one execution
+        // when it lifts.
+        let window = crate::schedules::window(&store, folder);
+        crate::routine_delivery::clock(
+            app,
+            &store,
+            folder,
+            &here.id,
+            &all,
+            (&window.0, window.1),
+            now,
+        );
         // Paused, the heartbeat holds what it would say until the pause ends.
         let last = beat_of(&store, folder);
         if crate::pausing::paused()

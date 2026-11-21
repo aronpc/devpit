@@ -35,9 +35,7 @@ pub(crate) fn read(store: &Store, folder: &Path) -> All {
         .unwrap_or_default()
 }
 
-/// The clock keeps the history with a run's outcome; until it does, only
-/// the tests call this.
-#[cfg_attr(not(test), allow(dead_code))]
+/// Writes every routine's conversations back, whole.
 pub(crate) fn keep(store: &Store, folder: &Path, all: &All) -> Result<(), RpcError> {
     Ok(store.set_orchestrator_setting(folder, CONVERSATIONS, json!(all))?)
 }

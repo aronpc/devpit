@@ -7,13 +7,16 @@
 //! orchestrator gets it as a turn devpit starts in its chat between turns,
 //! marked as devpit's, so nothing a session writes passes for the person's
 //! word. Each message is taken off the queue once, so it is given once.
+//! A routine's due prompt is not one of these messages: it goes as a letter
+//! of its own, straight to the conversation its execution opened, never
+//! queued behind another.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use devpit_rpc::{ErrorCode, Project};
+use devpit_rpc::{Ask, Conversation, ErrorCode, Project, TurnEnd, TurnFrom};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
@@ -114,6 +117,8 @@ pub(crate) struct Bus {
     calm: HashMap<String, u8>,
     /// The chats a turn of devpit's is starting or running in.
     chatting: HashSet<String>,
+    /// The routine executions whose letter is out being delivered.
+    delivering: HashSet<String>,
 }
 
 impl Bus {
@@ -193,6 +198,18 @@ impl Bus {
             }
         }
         all
+    }
+
+    /// Claims the delivery of one execution, once at a time: false when its
+    /// letter is already out, so a clock that comes again while its turn
+    /// still runs is told busy and counts nothing.
+    pub(crate) fn claim(&mut self, execution: &str) -> bool {
+        self.delivering.insert(execution.to_owned())
+    }
+
+    /// The delivery over, however it went: the execution may be handed again.
+    pub(crate) fn unclaim(&mut self, execution: &str) {
+        self.delivering.remove(execution);
     }
 
     /// The watches on `pane`, let go: each is told once.
@@ -654,6 +671,99 @@ fn to_chat(project: &str) {
             Ok(()) => {}
         }
     });
+}
+
+/// A routine's letter: not a [`Letter`], never queued and never joined to
+/// another — it goes straight to the conversation its execution opened, so
+/// twenty routines due in one second are twenty conversations, twenty turns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RoutineLetter {
+    /// The orchestrator whose routine runs.
+    pub project: String,
+    /// The execution's own id, on disk before the handoff.
+    pub execution: String,
+    /// The conversation opened for this execution alone.
+    pub conversation: String,
+    /// The routine's id, which the turn carries as its origin.
+    pub routine: String,
+    /// What the person wrote, once, when they saved the routine.
+    pub prompt: String,
+}
+
+/// What delivering a routine's letter came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RoutineDeliveryResult {
+    /// Out: its turn runs, and `settled` is called with how it ended.
+    Delivered,
+    /// Its own turn, from the tick that handed it, still runs: this one
+    /// waits, and nothing counts.
+    Busy,
+    /// It never left: the pending stays for the retry, and the failure
+    /// counts.
+    Failed,
+}
+
+/// The turn a routine's letter is delivered as: in its execution's own
+/// conversation — never the chat the person last opened — and marked with
+/// the routine it runs, which is the origin its tools are held to.
+pub(crate) fn routine_ask(
+    letter: &RoutineLetter,
+    history: &Conversation,
+    orchestrator: Option<&str>,
+    root: &str,
+) -> Result<Ask, String> {
+    crate::remote_talk::ask_of(
+        history,
+        orchestrator,
+        root,
+        &letter.prompt,
+        Some(TurnFrom::Routine {
+            id: letter.routine.clone(),
+        }),
+    )
+}
+
+/// Delivers `letter` as its execution's own turn, and answers what the
+/// delivery came to. `settled` is called once, when the turn ends: with its
+/// end when it ran — errored or answered — and with nothing when the letter
+/// never arrived.
+pub(crate) fn deliver_routine(
+    letter: RoutineLetter,
+    settled: impl FnOnce(Option<&TurnEnd>) + Send + 'static,
+) -> RoutineDeliveryResult {
+    let Some(app) = APP.get() else {
+        return RoutineDeliveryResult::Failed;
+    };
+    if !bus().claim(&letter.execution) {
+        return RoutineDeliveryResult::Busy;
+    }
+    let turn = crate::remote_talk::where_of(&letter.project, &letter.conversation).and_then(
+        |(history, orchestrator, root)| {
+            routine_ask(
+                &letter,
+                &history,
+                orchestrator.as_deref(),
+                &root.display().to_string(),
+            )
+        },
+    );
+    let Ok(ask) = turn else {
+        bus().unclaim(&letter.execution);
+        return RoutineDeliveryResult::Failed;
+    };
+    let (conversation, execution) = (letter.conversation.clone(), letter.execution.clone());
+    tauri::async_runtime::spawn(async move {
+        let ran = crate::channel_talk::turn_in(app, &conversation, ask).await;
+        bus().unclaim(&execution);
+        match &ran {
+            Ok(end) => settled(Some(end)),
+            // The conversation had a turn between the claim and this one:
+            // the letter waits for its end, and nothing counts.
+            Err(err) if matches!(err.code, ErrorCode::Conflict | ErrorCode::Busy) => {}
+            Err(_) => settled(None),
+        }
+    });
+    RoutineDeliveryResult::Delivered
 }
 
 /// `devpit_session_message`: an orchestrator writing to a session, or a

@@ -276,6 +276,7 @@ mod restoring;
 mod reveal;
 mod roots;
 mod round_state;
+mod routine_delivery;
 mod routine_history;
 mod routine_limits;
 mod routine_pull_cards;

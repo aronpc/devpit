@@ -1,0 +1,319 @@
+//! The clock's hand to the session bus: pauses before everything and no due
+//! time moved under them, one execution per routine whatever piled up, a
+//! busy or failed delivery retried as the same turn, and the turn itself in
+//! its execution's own conversation with its routine's origin.
+
+use devpit_core::Store;
+use devpit_rpc::{Cadence, Conversation, Kept, Routine, TurnEnd, TurnFrom};
+
+use super::{landed, letter, letters};
+use crate::routine_runs;
+use crate::routine_schedule::saved;
+use crate::session_bus;
+
+/// Friday 2026-11-13, 00:00 UTC.
+const FRIDAY: i64 = 1_794_528_000;
+const MINUTE: i64 = 60;
+/// The window's zone, as the window last said it.
+const ZONE: (&str, i32) = ("America/Sao_Paulo", -180);
+
+/// A store and its orchestrator's folder.
+fn state() -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().expect("tmp");
+    let store = Store::open(&dir.path().join("state.db")).expect("store");
+    (dir, store)
+}
+
+/// One free prompt every five minutes, the least there is.
+fn every_five() -> Vec<Kept> {
+    let mut all = Vec::new();
+    saved(
+        &mut all,
+        None,
+        Routine::Prompt {
+            prompt: "Read the CI of every open pull request and tell me what fails.".to_owned(),
+            cadence: Cadence::Interval { every_minutes: 5 },
+        },
+        FRIDAY,
+    )
+    .expect("saved");
+    all
+}
+
+/// A conversation as the window hands one nobody spoke in: its id, and
+/// nothing else — which is what a routine's execution opens.
+fn fresh(id: &str) -> Conversation {
+    Conversation {
+        id: id.to_owned(),
+        project_id: "project_1".to_owned(),
+        card_id: None,
+        card_title: None,
+        card_on_board: false,
+        profile: String::new(),
+        model: None,
+        permission: None,
+        effort: None,
+        cwd: None,
+        session_id: None,
+        messages: Vec::new(),
+        older: false,
+        cost_usd: 0.0,
+        context: None,
+        rewindable: Vec::new(),
+        created_at: 0.0,
+    }
+}
+
+#[test]
+fn a_paused_devpit_or_routine_delivers_no_prompt_and_changes_no_due_time() {
+    let (dir, store) = state();
+    let folder = dir.path();
+    let mut all = every_five();
+    let id = all[0].id.clone();
+    let due = all[0].next_at.expect("a next run");
+
+    // Devpit paused: nothing delivered, no execution opened, no due time
+    // moved — on disk any more than in the list.
+    let mut runs = routine_runs::read(&store, folder);
+    let ones = letters(
+        &store,
+        folder,
+        &all,
+        &mut runs,
+        ZONE,
+        true,
+        due + 5 * MINUTE,
+    )
+    .expect("read");
+    assert!(ones.is_empty(), "a paused devpit delivers nothing");
+    assert!(
+        routine_runs::read(&store, folder).of.is_empty(),
+        "no execution was opened under the pause"
+    );
+    assert_eq!(all[0].next_at, Some(due), "the pause moved no due time");
+
+    // The routine itself paused: the same nothing.
+    crate::routine_schedule::paused(&mut all, &id, true, due).expect("paused");
+    let mut runs = routine_runs::read(&store, folder);
+    let ones = letters(
+        &store,
+        folder,
+        &all,
+        &mut runs,
+        ZONE,
+        false,
+        due + 10 * MINUTE,
+    )
+    .expect("read");
+    assert!(ones.is_empty(), "a paused routine delivers nothing");
+    assert!(routine_runs::read(&store, folder).of.is_empty());
+    assert_eq!(
+        all[0].next_at,
+        Some(due),
+        "a paused routine keeps the due time it had"
+    );
+
+    // Neither pause: the same clock delivers, which is what the two above
+    // are measured against.
+    crate::routine_schedule::paused(&mut all, &id, false, due + 10 * MINUTE).expect("resumed");
+    let due_again = all[0].next_at.expect("a next run again");
+    let mut runs = routine_runs::read(&store, folder);
+    let ones = letters(&store, folder, &all, &mut runs, ZONE, false, due_again).expect("read");
+    assert_eq!(ones.len(), 1, "a due routine with no pause delivers");
+}
+
+#[test]
+fn overdue_times_become_one_execution_when_the_pause_ends() {
+    let (dir, store) = state();
+    let folder = dir.path();
+    let all = every_five();
+    let due = all[0].next_at.expect("a next run");
+
+    // Devpit paused across four of the routine's dues: nothing leaves.
+    for past in [due, due + 5 * MINUTE, due + 10 * MINUTE, due + 15 * MINUTE] {
+        let mut runs = routine_runs::read(&store, folder);
+        assert!(
+            letters(&store, folder, &all, &mut runs, ZONE, true, past)
+                .expect("read")
+                .is_empty(),
+            "a paused devpit delivers nothing, however much came due"
+        );
+    }
+    assert!(
+        routine_runs::read(&store, folder).of.is_empty(),
+        "no execution was opened under the pause"
+    );
+
+    // The pause lifts: the dues that piled up are one execution, and the
+    // clock that comes again while it waits hands the same one — no queue
+    // grew behind it.
+    let mut runs = routine_runs::read(&store, folder);
+    let ones = letters(
+        &store,
+        folder,
+        &all,
+        &mut runs,
+        ZONE,
+        false,
+        due + 20 * MINUTE,
+    )
+    .expect("read");
+    assert_eq!(ones.len(), 1, "the piled-up dues are one execution");
+    let mut runs = routine_runs::read(&store, folder);
+    let again = letters(
+        &store,
+        folder,
+        &all,
+        &mut runs,
+        ZONE,
+        false,
+        due + 25 * MINUTE,
+    )
+    .expect("read");
+    assert_eq!(again.len(), 1);
+    assert_eq!(
+        again[0].pending.conversation, ones[0].pending.conversation,
+        "still the one execution, not one per due that waited"
+    );
+    assert_eq!(again[0].pending.attempt, ones[0].pending.attempt);
+}
+
+#[test]
+fn a_busy_or_failed_delivery_keeps_one_pending_execution_and_retries_it() {
+    let (dir, store) = state();
+    let folder = dir.path();
+    let all = every_five();
+    let id = all[0].id.clone();
+    let due = all[0].next_at.expect("a next run");
+    crate::schedules::keep_routines(&store, folder, &all).expect("kept");
+
+    // Due: one letter, one execution.
+    let mut runs = routine_runs::read(&store, folder);
+    let ones = letters(&store, folder, &all, &mut runs, ZONE, false, due).expect("read");
+    assert_eq!(ones.len(), 1);
+    let first = &ones[0];
+
+    // Busy: its own delivery still out. The clock that comes again is told
+    // busy, nothing lands, nothing counts.
+    let mut bus = session_bus::Bus::default();
+    assert!(bus.claim(&first.pending.attempt), "one delivery at a time");
+    assert!(
+        !bus.claim(&first.pending.attempt),
+        "a second delivery of one execution is busy: it waits"
+    );
+    bus.unclaim(&first.pending.attempt);
+
+    // Failed: the letter never arrived — the pending stays as it was and
+    // the failure counts.
+    landed(&store, folder, ZONE, &id, None, due + MINUTE).expect("landed");
+    let after = routine_runs::read(&store, folder);
+    let one = after.of.get(&id).expect("the routine's run");
+    assert_eq!(one.failures, 1, "a failed delivery counts");
+    let kept = one.pending.as_ref().expect("the one execution still waits");
+    assert_eq!(
+        kept.attempt, first.pending.attempt,
+        "the retry is the same turn"
+    );
+    assert_eq!(kept.conversation, first.pending.conversation);
+    let on_disk = crate::schedules::routines(&store, folder);
+    assert_eq!(
+        on_disk[0].next_at,
+        Some(due),
+        "nothing was delivered: no due time moved"
+    );
+
+    // The retry: the next clock finds the same execution and hands it again.
+    let mut runs = routine_runs::read(&store, folder);
+    let again = letters(
+        &store,
+        folder,
+        &on_disk,
+        &mut runs,
+        ZONE,
+        false,
+        due + 5 * MINUTE,
+    )
+    .expect("read");
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].pending.attempt, first.pending.attempt);
+    assert_eq!(again[0].pending.conversation, first.pending.conversation);
+}
+
+#[test]
+fn a_delivered_routine_turn_uses_its_fresh_conversation_and_restricted_origin() {
+    let (dir, store) = state();
+    let folder = dir.path();
+    let all = every_five();
+    let id = all[0].id.clone();
+    let due = all[0].next_at.expect("a next run");
+    crate::schedules::keep_routines(&store, folder, &all).expect("kept");
+
+    // Due: one letter, its execution whole — a conversation of its own and
+    // its own attempt.
+    let mut runs = routine_runs::read(&store, folder);
+    let ones = letters(&store, folder, &all, &mut runs, ZONE, false, due).expect("read");
+    assert_eq!(ones.len(), 1);
+    let one = &ones[0];
+
+    // The turn that letter is delivered as: in its execution's own fresh
+    // conversation — not the chat the person last opened — on the
+    // orchestrator's account, and marked with the routine it runs, which is
+    // the origin its tools are held to.
+    let letter = letter("project_1", one);
+    assert_eq!(letter.conversation, one.pending.conversation);
+    assert_eq!(letter.execution, one.pending.attempt);
+    assert_eq!(letter.routine, one.routine);
+    let ask = session_bus::routine_ask(
+        &letter,
+        &fresh(&letter.conversation),
+        Some("the-opener"),
+        "/work/root",
+    )
+    .expect("a turn");
+    assert_eq!(ask.conversation_id, one.pending.conversation);
+    assert_eq!(
+        ask.profile_id, "the-opener",
+        "a fresh conversation spends the orchestrator's account"
+    );
+    assert_eq!(
+        ask.from,
+        Some(TurnFrom::Routine {
+            id: one.routine.clone()
+        }),
+        "the routine's own origin, which holds the turn to its few tools"
+    );
+
+    // Delivered and answered: the run closes, the due time moves, and the
+    // next execution opens a conversation of its own.
+    landed(
+        &store,
+        folder,
+        ZONE,
+        &id,
+        Some(&TurnEnd::default()),
+        due + MINUTE,
+    )
+    .expect("landed");
+    let moved = crate::schedules::routines(&store, folder);
+    assert_eq!(
+        moved[0].next_at,
+        Some(due + 6 * MINUTE),
+        "the delivered run moved the routine on"
+    );
+    let mut runs = routine_runs::read(&store, folder);
+    let next = letters(
+        &store,
+        folder,
+        &moved,
+        &mut runs,
+        ZONE,
+        false,
+        due + 6 * MINUTE,
+    )
+    .expect("read");
+    assert_eq!(next.len(), 1);
+    assert_ne!(
+        next[0].pending.conversation, one.pending.conversation,
+        "each execution's conversation is its own"
+    );
+}

@@ -146,9 +146,6 @@ fn turned(runs: &mut Runs, zone: (&str, i32), now: i64) {
 /// any handoff. None when the routine is paused or the orchestrator's
 /// day, in this routine's zone, is at its ceiling: nothing more is
 /// delivered until the zone's tomorrow, and what was kept says so.
-// The clock hands the pending to the orchestrator's chat; until that
-// handoff lands, only the tests call this.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn opened(
     store: &Store,
     folder: &Path,
@@ -182,9 +179,6 @@ pub(crate) fn opened(
 /// The handoff failed on the way: the pending stays as it is — the same
 /// conversation, the same attempt, a retry is the same turn — and the
 /// failure counts. The third in a row pauses the routine.
-// The clock calls this when the chat the pending was handed to refused
-// it; until that handoff lands, only the tests do.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn unhanded(runs: &mut Runs, kept: &mut Kept) {
     let Some(one) = runs.of.get_mut(&kept.id) else {
         return;
@@ -202,9 +196,6 @@ pub(crate) fn unhanded(runs: &mut Runs, kept: &mut Kept) {
 /// conversation goes to the routine's history, the day counts one
 /// delivered run, the failure counts — the third in a row pauses — and
 /// `next_at` moves: the prompt was delivered.
-// The clock calls this when the turn it handed off came back in error;
-// until that handoff lands, only the tests do.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn errored(
     runs: &mut Runs,
     history: &mut All,
@@ -218,9 +209,6 @@ pub(crate) fn errored(
 /// The turn was delivered and answered: the pending is done, its
 /// conversation goes to the history, the day counts one delivered run,
 /// the failures reset and `next_at` moves.
-// The clock calls this when the turn it handed off came back answered;
-// until that handoff lands, only the tests do.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn succeeded(
     runs: &mut Runs,
     history: &mut All,

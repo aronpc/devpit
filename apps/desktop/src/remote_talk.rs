@@ -294,12 +294,13 @@ pub(crate) fn devpits_turn(project: &str, conversation: &str, text: &str) -> Res
     turn_from(project, conversation, text, None)
 }
 
-fn turn_from(
+/// Where a turn in `conversation` of `project` runs: the conversation as it
+/// stands, the account the turn spends — the orchestrator's, for a
+/// conversation no one has spoken in — and the root it runs in.
+pub(crate) fn where_of(
     project: &str,
     conversation: &str,
-    text: &str,
-    from: Option<TurnFrom>,
-) -> Result<Ask, String> {
+) -> Result<(Conversation, Option<String>, PathBuf), String> {
     if !plain(conversation) {
         return Err("that is not a conversation".to_owned());
     }
@@ -311,6 +312,16 @@ fn turn_from(
         .ok()
         .and_then(|home| home.canonicalize().ok())
         .and_then(|home| devpit_core::home::orchestrator_of(&store, &home, &root));
+    Ok((history, orchestrator, root))
+}
+
+fn turn_from(
+    project: &str,
+    conversation: &str,
+    text: &str,
+    from: Option<TurnFrom>,
+) -> Result<Ask, String> {
+    let (history, orchestrator, root) = where_of(project, conversation)?;
     ask_of(
         &history,
         orchestrator.as_deref(),
