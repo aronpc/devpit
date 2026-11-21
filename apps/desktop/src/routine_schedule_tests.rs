@@ -1,7 +1,8 @@
 //! A routine's rules: the two cadences and the least interval, the prompt's
 //! ceiling, the list's size, the old notices' road to a free prompt, and that
-//! resuming skips what was missed.
+//! resuming joins what was missed into one delivery.
 
+use devpit_core::Store;
 use devpit_rpc::{Cadence, Kept, Routine, RoutineKind, LEAST_INTERVAL_MINUTES};
 use serde_json::json;
 
@@ -78,6 +79,11 @@ fn a_routine_accepts_a_fixed_time_or_an_interval_of_at_least_five_minutes() {
         FRIDAY,
     )
     .expect("the least interval itself is kept");
+    // A day past Saturday is not a day.
+    assert!(
+        saved(&mut all, None, prompt(at_nine(vec![7])), FRIDAY).is_err(),
+        "days past Saturday are refused at the save"
+    );
 }
 
 #[test]
@@ -179,19 +185,60 @@ fn a_routine_runs_at_its_time_in_its_zone_on_its_days() {
 }
 
 #[test]
-fn a_paused_routine_resumes_at_its_next_time_not_at_the_ones_it_missed() {
+fn a_routine_resumed_after_missed_times_delivers_once() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let store = Store::open(&dir.path().join("state.db")).expect("store");
+    let folder = dir.path();
     let mut all = Vec::new();
-    let id = saved(&mut all, None, morning_notice(Vec::new()), FRIDAY).expect("saved");
-    assert_eq!(all[0].next_at, Some(FRIDAY + 12 * HOUR));
-    paused(&mut all, &id, true, FRIDAY).expect("paused");
+    let id = saved(
+        &mut all,
+        None,
+        prompt(Cadence::Interval { every_minutes: 5 }),
+        FRIDAY + 12 * HOUR,
+    )
+    .expect("saved");
+    // Next at 12:05, paused at 12:03, resumed at 12:30: five times came
+    // and went under the pause.
+    let due = FRIDAY + 12 * HOUR + 5 * MINUTE;
+    paused(&mut all, &id, true, due - 2 * MINUTE).expect("paused");
+    paused(&mut all, &id, false, due + 25 * MINUTE).expect("resumed");
+    let mut runs = crate::routine_runs::read(&store, folder);
+    let ones = crate::routine_delivery::letters(
+        &store,
+        folder,
+        &all,
+        &mut runs,
+        ("America/Sao_Paulo", -180),
+        false,
+        due + 25 * MINUTE,
+    )
+    .expect("read");
+    assert_eq!(ones.len(), 1, "the missed times are one delivery");
+    assert_eq!(
+        all[0].next_at,
+        Some(due),
+        "the cadence moves on only once that one is delivered"
+    );
+}
+
+#[test]
+fn a_routine_resumed_before_it_is_due_keeps_its_next_time() {
+    let mut all = Vec::new();
+    let id = saved(
+        &mut all,
+        None,
+        prompt(Cadence::Interval { every_minutes: 5 }),
+        FRIDAY + 12 * HOUR,
+    )
+    .expect("saved");
+    let due = FRIDAY + 12 * HOUR + 5 * MINUTE;
+    paused(&mut all, &id, true, due - 2 * MINUTE).expect("paused");
     assert!(all[0].paused);
-    paused(&mut all, &id, false, FRIDAY + 3 * 24 * HOUR).expect("resumed");
+    paused(&mut all, &id, false, due - MINUTE).expect("resumed");
     assert!(!all[0].paused);
-    assert_eq!(all[0].next_at, Some(FRIDAY + 3 * 24 * HOUR + 12 * HOUR));
-    let mut wrong = morning_notice(Vec::new());
-    let Routine::Warning { days, .. } = &mut wrong else {
-        panic!("a notice routine");
-    };
-    days.push(7);
-    assert!(saved(&mut all, None, wrong, FRIDAY).is_err());
+    assert_eq!(
+        all[0].next_at,
+        Some(due),
+        "resumed before it is due, the next time it had is the one that stands"
+    );
 }

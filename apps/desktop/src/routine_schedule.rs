@@ -138,15 +138,18 @@ pub(crate) fn saved(
     Ok(id)
 }
 
-/// Paused, a routine does not run; resumed, it runs next at its next time
-/// from `now`, not at the ones it missed.
+/// Paused, a routine does not run. Resumed, what came due while it was
+/// away is one execution: the next time it had stays, and the cadence
+/// moves on only once that one is delivered.
 pub(crate) fn paused(all: &mut [Kept], id: &str, paused: bool, now: i64) -> Result<(), RpcError> {
     let kept = all
         .iter_mut()
         .find(|one| one.id == id)
         .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "no such routine"))?;
     kept.paused = paused;
-    if !paused {
+    // Kept state older than next times has none to keep: the resume is
+    // where it gets one.
+    if !paused && kept.next_at.is_none() {
         kept.next_at = Some(next_run(&kept.routine, now));
     }
     Ok(())
