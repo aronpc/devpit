@@ -34,6 +34,11 @@ pub(crate) const ORCHESTRATOR_ONLY: [&str; 16] = [
 /// The tools that answer only once the person kept a Decisions key.
 pub(crate) const DECISIONS: [&str; 2] = ["devpit_decide", "devpit_rubric_run"];
 
+/// The one tool offered to a routine's turn: the claim, whose destination
+/// the tool itself decides. Everything else — the board's reads included —
+/// stays callable at the door and unoffered here.
+pub(crate) const ROUTINE_CLAIM: &str = "devpit_claim_pull_request";
+
 /// The tools that change nothing, which a host may run without asking.
 pub(crate) const READ_ONLY: [&str; 15] = [
     "devpit_context",
@@ -68,6 +73,8 @@ pub(crate) struct Seat {
     pub decisions: Option<bool>,
     /// An orchestrator whose Assistant mode is on.
     pub assistant: Option<bool>,
+    /// A routine's turn, read off the origin its process inherited.
+    pub routine: bool,
 }
 
 impl Seat {
@@ -76,6 +83,28 @@ impl Seat {
             orchestrator: answer.get("orchestrator").and_then(Value::as_bool),
             decisions: answer.get("decisions").and_then(Value::as_bool),
             assistant: answer.get("assistant").and_then(Value::as_bool),
+            routine: false,
+        }
+    }
+
+    /// The seat this server's process serves before the app has said
+    /// anything: the origin its environment inherited, and nothing else
+    /// known. Set once at the start, for no answer from the app can say
+    /// whose turn this is.
+    pub(crate) fn serving(origin: Option<&'static str>) -> Seat {
+        Seat {
+            routine: origin == Some(crate::origin::ROUTINE),
+            ..Seat::default()
+        }
+    }
+
+    /// The seat the app's answer describes, for the seat being served: the
+    /// app says who the session is, the environment says whose turn it is,
+    /// and neither overwrites the other.
+    pub(crate) fn settled(answer: &Value, serving: &Seat) -> Seat {
+        Seat {
+            routine: serving.routine,
+            ..Seat::of(answer)
         }
     }
 
@@ -85,6 +114,11 @@ impl Seat {
 
     /// Whether `tool` is offered to this session.
     pub(crate) fn offers(&self, tool: &Tool) -> bool {
+        // A routine's whole errand is one claim: it is offered that alone.
+        // The reads the door allows it stay callable by name, unlisted.
+        if self.routine {
+            return tool.name == ROUTINE_CLAIM;
+        }
         (self.orchestrates() || !ORCHESTRATOR_ONLY.contains(&tool.name))
             && (self.decisions != Some(false) || !DECISIONS.contains(&tool.name))
     }

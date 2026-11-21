@@ -57,12 +57,20 @@ pub(crate) fn plans(app: &tauri::AppHandle, asks: bool, conversation_id: &str) -
     })
 }
 
-/// Connects both ways a prompt can settle before a chat turn starts.
-pub(crate) fn listen(app: &tauri::AppHandle, control: &Control, asks: bool, conversation_id: &str) {
+/// Connects both ways a prompt can settle before a chat turn starts. `hold`
+/// wraps the asker the turn gets: a routine's turn answers every prompt
+/// itself, by its allowlist, and puts none to the person.
+pub(crate) fn listen(
+    app: &tauri::AppHandle,
+    control: &Control,
+    asks: bool,
+    conversation_id: &str,
+    hold: impl FnOnce(Asker) -> Asker,
+) {
     use tauri::Manager;
     app.state::<crate::asking_wait::Ends>()
         .started(conversation_id);
-    control.asks_with(plans(app, asks, conversation_id));
+    control.asks_with(hold(plans(app, asks, conversation_id)));
     let app = app.clone();
     control.on_cancel(Arc::new(move |id| {
         crate::asking_picks::cancel(&app.state::<Asking>(), &app.state::<Picks>(), id);

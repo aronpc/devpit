@@ -185,7 +185,9 @@ pub async fn chat_send(
     let transcript = file.clone();
 
     let control = steering.hold(&conversation_id);
-    crate::asking_plan::listen(&app, &control, driver.asks(), &conversation_id);
+    crate::asking_plan::listen(&app, &control, driver.asks(), &conversation_id, |plans| {
+        crate::routine_tools::held(&env, plans)
+    });
     let steered = control.clone();
     crate::card_chat::turn_heard(&app, &conversation_id, Doing::Working);
     let noticed = (project_id.clone(), profile_id.clone(), from);
@@ -209,7 +211,7 @@ pub async fn chat_send(
             fork_at: forking.as_deref(),
             permission: mode.as_deref(),
             disallowed: &[],
-            allowed: &[],
+            allowed: crate::routine_tools::for_origin(&env),
             settings: hooks.as_deref(),
             setting_sources: None,
             mcp_config: mcp.as_deref(),

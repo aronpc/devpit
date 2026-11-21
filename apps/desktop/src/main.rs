@@ -281,6 +281,7 @@ mod routine_limits;
 mod routine_pull_cards;
 mod routine_runs;
 mod routine_schedule;
+mod routine_tools;
 mod routine_turn;
 mod rubric;
 mod run_from;

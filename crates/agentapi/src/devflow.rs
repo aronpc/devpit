@@ -408,7 +408,7 @@ impl Watch {
     pub(crate) fn new(root: &Path) -> Self {
         Watch {
             offer: Offer::Off,
-            seat: Seat::default(),
+            seat: Seat::serving(crate::origin::of_turn()),
             root: root.to_path_buf(),
             file: None,
             looked: None,
@@ -447,7 +447,7 @@ impl Watch {
             // Seen again with the file in the look, or the next one is "due" for nothing.
             self.looked = Some(self.now());
         }
-        let (offer, seat) = (Offer::of(&answer), Seat::of(&answer));
+        let (offer, seat) = (Offer::of(&answer), Seat::settled(&answer, &self.seat));
         if offer == self.offer && seat == self.seat {
             return None;
         }
