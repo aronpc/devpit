@@ -335,7 +335,11 @@ fn a_delivery_that_never_left_gives_its_slot_back() {
             .expect("a pending");
         succeeded(&mut runs, &mut history, &mut all[0], ZONE, within);
     }
-    crate::schedules::keep_routines(&store, folder, &all).expect("kept");
+    crate::schedules_boundary::rework(&store, folder, |kept| {
+        *kept = all.clone();
+        Ok(())
+    })
+    .expect("kept");
     let pending = opened(&store, folder, &mut runs, &all[1], ZONE, within)
         .expect("opened")
         .expect("the last slot");

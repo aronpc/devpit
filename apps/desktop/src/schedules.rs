@@ -10,13 +10,13 @@ use std::path::Path;
 
 use devpit_core::Store;
 use devpit_rpc::{
-    ErrorCode, Kept, Project, ProposedReminder, Routine, RoutineKind, RpcError, Schedule,
-    ScheduleKind, ScheduleProposal, ScheduleState, Schedules, Warning,
+    ErrorCode, Project, ProposedReminder, Routine, RoutineKind, RpcError, Schedule, ScheduleKind,
+    ScheduleProposal, ScheduleState, Schedules, Warning,
 };
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
-use crate::routine_schedule::{as_routine, carried, invalid, paused, retimed, saved};
+use crate::routine_schedule::{as_routine, carried, invalid, retimed};
 
 /// The window hears this when a routine or a proposal changed.
 pub(crate) const CHANGED: &str = "schedules:changed";
@@ -24,7 +24,6 @@ pub(crate) const CHANGED: &str = "schedules:changed";
 const DONE_KEPT: i64 = 7 * 86_400;
 /// The most proposals that wait at once.
 const MOST_PROPOSED: usize = 20;
-const ROUTINES: &str = "routines";
 const PROPOSED: &str = "proposed";
 /// The zone the window last said, for a routine the orchestrator proposes.
 const ZONE: &str = "zone";
@@ -38,16 +37,12 @@ pub(crate) fn title_of(kind: RoutineKind) -> &'static str {
     }
 }
 
-fn read<T: serde::de::DeserializeOwned>(store: &Store, folder: &Path, key: &str) -> Vec<T> {
+fn proposals(store: &Store, folder: &Path) -> Vec<ScheduleProposal> {
     store
         .orchestrator_settings(folder)
         .ok()
-        .and_then(|all| serde_json::from_value(all[key].clone()).ok())
+        .and_then(|all| serde_json::from_value(all[PROPOSED].clone()).ok())
         .unwrap_or_default()
-}
-
-pub(crate) fn routines(store: &Store, folder: &Path) -> Vec<Kept> {
-    read(store, folder, ROUTINES)
 }
 
 /// The window's zone as it last said it: the zone an interval routine's
@@ -62,14 +57,6 @@ pub(crate) fn window(store: &Store, folder: &Path) -> (String, i32) {
         seen["zone"].as_str().unwrap_or("UTC").to_owned(),
         seen["offsetMinutes"].as_i64().unwrap_or(0) as i32,
     )
-}
-
-pub(crate) fn keep_routines(store: &Store, folder: &Path, all: &[Kept]) -> Result<(), RpcError> {
-    Ok(store.set_orchestrator_setting(folder, ROUTINES, json!(all))?)
-}
-
-fn proposals(store: &Store, folder: &Path) -> Vec<ScheduleProposal> {
-    read(store, folder, PROPOSED)
 }
 
 /// How many proposals wait for the person.
@@ -117,35 +104,37 @@ pub(crate) fn listed(store: &Store, here: &Project, projects: &[Project], now: i
     let states = crate::routine_runs::read(store, folder);
     let conversations = crate::routine_history::read(store, folder);
     let zone = window(store, folder);
-    let routines = routines(store, folder).into_iter().map(|kept| {
-        let runs =
-            crate::routine_runs::seen(&states, &conversations, &kept, (&zone.0, zone.1), now);
-        Schedule {
-            id: kept.id,
-            kind: ScheduleKind::Routine,
-            title: match &kept.routine {
-                Routine::Warning { warning, .. } => title_of(*warning).to_owned(),
-                // A prompt's first said line stands for it on the list.
-                Routine::Prompt { prompt, .. } => prompt
-                    .lines()
-                    .find(|line| !line.trim().is_empty())
-                    .unwrap_or("Free prompt")
-                    .to_owned(),
-            },
-            at: kept.next_at.map(|at| at as f64),
-            project_id: Some(here.id.clone()),
-            project: Some(here.name.clone()),
-            card_number: None,
-            state: if kept.paused {
-                ScheduleState::Paused
-            } else {
-                ScheduleState::Waiting
-            },
-            last_run: kept.last_run.map(|at| at as f64),
-            routine: carried(&kept.routine),
-            runs: Some(runs),
-        }
-    });
+    let routines = crate::schedules_boundary::routines(store, folder)
+        .into_iter()
+        .map(|kept| {
+            let runs =
+                crate::routine_runs::seen(&states, &conversations, &kept, (&zone.0, zone.1), now);
+            Schedule {
+                id: kept.id,
+                kind: ScheduleKind::Routine,
+                title: match &kept.routine {
+                    Routine::Warning { warning, .. } => title_of(*warning).to_owned(),
+                    // A prompt's first said line stands for it on the list.
+                    Routine::Prompt { prompt, .. } => prompt
+                        .lines()
+                        .find(|line| !line.trim().is_empty())
+                        .unwrap_or("Free prompt")
+                        .to_owned(),
+                },
+                at: kept.next_at.map(|at| at as f64),
+                project_id: Some(here.id.clone()),
+                project: Some(here.name.clone()),
+                card_number: None,
+                state: if kept.paused {
+                    ScheduleState::Paused
+                } else {
+                    ScheduleState::Waiting
+                },
+                last_run: kept.last_run.map(|at| at as f64),
+                routine: carried(&kept.routine),
+                runs: Some(runs),
+            }
+        });
     let mut schedules: Vec<Schedule> = routines.chain(reminders).collect();
     schedules.sort_by(|a, b| {
         a.at.unwrap_or(f64::MAX)
@@ -171,14 +160,13 @@ fn seen_zone(
         ZONE,
         json!({ "zone": zone, "offsetMinutes": offset }),
     )?;
-    let mut all = routines(store, folder);
-    let mut moved = false;
-    for kept in all.iter_mut() {
-        moved |= retimed(kept, zone, offset, now);
-    }
-    if moved {
-        keep_routines(store, folder, &all)?;
-    }
+    crate::schedules_boundary::rework(store, folder, |all| {
+        let mut moved = false;
+        for kept in all.iter_mut() {
+            moved |= retimed(kept, zone, offset, now);
+        }
+        Ok(moved)
+    })?;
     Ok(())
 }
 
@@ -263,9 +251,7 @@ pub async fn schedule_routine_save(
     crate::off_main::blocking(move || {
         let (store, here, projects) = opened(&project_id)?;
         let folder = Path::new(&here.root_path);
-        let mut all = routines(&store, folder);
-        saved(&mut all, id.as_deref(), routine, now())?;
-        keep_routines(&store, folder, &all)?;
+        crate::schedules_boundary::routine_saved(&store, folder, id.as_deref(), routine, now())?;
         told(&app, &project_id);
         Ok(listed(&store, &here, &projects, now()))
     })
@@ -284,9 +270,7 @@ pub async fn schedule_routine_pause(
     crate::off_main::blocking(move || {
         let (store, here, projects) = opened(&project_id)?;
         let folder = Path::new(&here.root_path);
-        let mut all = routines(&store, folder);
-        paused(&mut all, &id, pause, now())?;
-        keep_routines(&store, folder, &all)?;
+        crate::schedules_boundary::routine_paused(&store, folder, &id, pause, now())?;
         told(&app, &project_id);
         Ok(listed(&store, &here, &projects, now()))
     })
@@ -304,9 +288,7 @@ pub async fn schedule_routine_delete(
     crate::off_main::blocking(move || {
         let (store, here, projects) = opened(&project_id)?;
         let folder = Path::new(&here.root_path);
-        let mut all = routines(&store, folder);
-        all.retain(|one| one.id != id);
-        keep_routines(&store, folder, &all)?;
+        crate::schedules_boundary::routine_deleted(&store, folder, &id)?;
         told(&app, &project_id);
         Ok(listed(&store, &here, &projects, now()))
     })
@@ -384,9 +366,13 @@ pub(crate) fn decided(
         if let Some(mut routine) = proposal.routine {
             zone.clone_into(&mut routine.zone);
             routine.offset_minutes = offset;
-            let mut all = routines(store, folder);
-            saved(&mut all, None, as_routine(&routine), now)?;
-            keep_routines(store, folder, &all)?;
+            crate::schedules_boundary::routine_saved(
+                store,
+                folder,
+                None,
+                as_routine(&routine),
+                now,
+            )?;
         }
         if let Some(reminder) = proposal.reminder {
             let on = reached(store, here, projects, &reminder.project_id)?;

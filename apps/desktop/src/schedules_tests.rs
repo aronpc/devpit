@@ -4,8 +4,9 @@ use devpit_core::Store;
 use devpit_rpc::{Project, Routine, RoutineKind, ScheduleKind, ScheduleState};
 use serde_json::json;
 
-use super::{decided, keep_proposals, keep_routines, listed, proposed, routines};
+use super::{decided, keep_proposals, listed, proposed};
 use crate::routine_schedule::{paused, saved};
+use crate::schedules_boundary::routines;
 
 /// Friday 2026-11-13, 00:00 UTC.
 const FRIDAY: i64 = 1_794_528_000;
@@ -62,12 +63,16 @@ fn store() -> (tempfile::TempDir, Store, Project, Vec<Project>) {
 fn schedules_list_every_reminder_reached_and_every_routine_with_its_state() {
     let (_dir, store, here, projects) = store();
     let folder = Path::new(&here.root_path);
-    let mut all = routines(&store, folder);
+    let mut all = Vec::new();
     // Set Friday afternoon, after that day's run: next on Monday.
     let afternoon = FRIDAY + 13 * HOUR;
     let id = saved(&mut all, None, weekdays_at_nine(), afternoon).expect("saved");
     paused(&mut all, &id, true, afternoon).expect("paused");
-    keep_routines(&store, folder, &all).expect("kept");
+    crate::schedules_boundary::rework(&store, folder, |kept| {
+        *kept = all;
+        Ok(())
+    })
+    .expect("kept");
 
     let listed = listed(&store, &here, &projects, FRIDAY).schedules;
     let titles: Vec<&str> = listed.iter().map(|one| one.title.as_str()).collect();

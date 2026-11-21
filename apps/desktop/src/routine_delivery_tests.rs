@@ -185,7 +185,11 @@ fn a_busy_or_failed_delivery_keeps_one_pending_execution_and_retries_it() {
     let all = every_five();
     let id = all[0].id.clone();
     let due = all[0].next_at.expect("a next run");
-    crate::schedules::keep_routines(&store, folder, &all).expect("kept");
+    crate::schedules_boundary::rework(&store, folder, |kept| {
+        *kept = all.clone();
+        Ok(())
+    })
+    .expect("kept");
 
     // Due: one letter, one execution.
     let mut runs = routine_runs::read(&store, folder);
@@ -215,7 +219,7 @@ fn a_busy_or_failed_delivery_keeps_one_pending_execution_and_retries_it() {
         "the retry is the same turn"
     );
     assert_eq!(kept.conversation, first.pending.conversation);
-    let on_disk = crate::schedules::routines(&store, folder);
+    let on_disk = crate::schedules_boundary::routines(&store, folder);
     assert_eq!(
         on_disk[0].next_at,
         Some(due),
@@ -246,7 +250,11 @@ fn a_delivered_routine_turn_uses_its_fresh_conversation_and_restricted_origin() 
     let all = every_five();
     let id = all[0].id.clone();
     let due = all[0].next_at.expect("a next run");
-    crate::schedules::keep_routines(&store, folder, &all).expect("kept");
+    crate::schedules_boundary::rework(&store, folder, |kept| {
+        *kept = all.clone();
+        Ok(())
+    })
+    .expect("kept");
 
     // Due: one letter, its execution whole — a conversation of its own and
     // its own attempt.
@@ -294,7 +302,7 @@ fn a_delivered_routine_turn_uses_its_fresh_conversation_and_restricted_origin() 
         due + MINUTE,
     )
     .expect("landed");
-    let moved = crate::schedules::routines(&store, folder);
+    let moved = crate::schedules_boundary::routines(&store, folder);
     assert_eq!(
         moved[0].next_at,
         Some(due + 6 * MINUTE),

@@ -11,7 +11,6 @@
 //! where it landed — [`crate::routine_runs`] holds what each ending does.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
 
 use devpit_core::Store;
 use devpit_rpc::{Kept, Routine, RpcError, TurnEnd};
@@ -19,17 +18,6 @@ use tauri::{AppHandle, Emitter};
 
 use crate::routine_runs::{Pending, Runs};
 use crate::session_bus::{self, RoutineDeliveryResult, RoutineLetter};
-
-/// One write of the run state at a time: the clock opens executions here
-/// while a delivered turn ends elsewhere, each over state read fresh under
-/// this lock, so neither rolls the other back.
-static CLOSING: Mutex<()> = Mutex::new(());
-
-fn closing() -> MutexGuard<'static, ()> {
-    CLOSING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 /// One due routine's letter, ready for the bus: what it says, and the one
 /// execution it runs as.
@@ -102,7 +90,7 @@ pub(crate) fn clock(
     now: i64,
 ) {
     let ones = {
-        let _one = closing();
+        let _one = crate::schedules_boundary::closing();
         let mut runs = crate::routine_runs::read(store, folder);
         letters(
             store,
@@ -184,7 +172,8 @@ fn settled_of(
 /// errored or answered — or nothing, for a letter that never arrived, whose
 /// pending stays for the retry and whose failure counts. A routine gone
 /// while its turn ran closes with it. Everything it settled is kept whole
-/// on disk.
+/// on disk, through the one hand, so a routine saved, paused or gone while
+/// the turn ran is not written over by the settle.
 pub(crate) fn landed(
     store: &Store,
     folder: &Path,
@@ -193,26 +182,28 @@ pub(crate) fn landed(
     came: Option<&TurnEnd>,
     now: i64,
 ) -> Result<(), RpcError> {
-    let _one = closing();
-    let mut runs = crate::routine_runs::read(store, folder);
-    let mut history = crate::routine_history::read(store, folder);
-    let mut all = crate::schedules::routines(store, folder);
-    match all.iter_mut().find(|kept| kept.id == id) {
-        Some(kept) => match came {
-            Some(end) if end.is_error => {
-                crate::routine_runs::errored(&mut runs, &mut history, kept, window, now)
+    crate::schedules_boundary::rework(store, folder, |all| {
+        let mut runs = crate::routine_runs::read(store, folder);
+        let mut history = crate::routine_history::read(store, folder);
+        match all.iter_mut().find(|kept| kept.id == id) {
+            Some(kept) => match came {
+                Some(end) if end.is_error => {
+                    crate::routine_runs::errored(&mut runs, &mut history, kept, window, now)
+                }
+                Some(_) => {
+                    crate::routine_runs::succeeded(&mut runs, &mut history, kept, window, now)
+                }
+                None => crate::routine_runs::unhanded(&mut runs, kept),
+            },
+            None => {
+                runs.of.remove(id);
             }
-            Some(_) => crate::routine_runs::succeeded(&mut runs, &mut history, kept, window, now),
-            None => crate::routine_runs::unhanded(&mut runs, kept),
-        },
-        None => {
-            runs.of.remove(id);
         }
-    }
-    crate::routine_history::keep(store, folder, &history)?;
-    crate::routine_runs::keep(store, folder, &runs)?;
-    crate::schedules::keep_routines(store, folder, &all)?;
-    Ok(())
+        crate::routine_history::keep(store, folder, &history)?;
+        crate::routine_runs::keep(store, folder, &runs)?;
+        Ok(())
+    })
+    .map(|_| ())
 }
 
 fn now() -> i64 {

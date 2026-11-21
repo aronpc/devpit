@@ -417,9 +417,15 @@ fn tick(app: &AppHandle, now: i64) {
     let beat = settings(&store);
     for here in projects.iter().filter(|one| one.orchestrator.is_some()) {
         let folder = Path::new(&here.root_path);
-        let mut all = crate::schedules::routines(&store, folder);
-        let ran = due(&mut all, now);
-        if !ran.is_empty() && crate::schedules::keep_routines(&store, folder, &all).is_ok() {
+        // Due warnings move their routine on under the one hand, so a
+        // routine the person saves, pauses or deletes while one runs is
+        // kept, not written over by the clock's own write.
+        let Ok((ran, all)) =
+            crate::schedules_boundary::rework(&store, folder, |all| Ok(due(all, now)))
+        else {
+            continue;
+        };
+        if !ran.is_empty() {
             for (kind, before) in ran {
                 let since = before.unwrap_or(now - 86_400);
                 let lines = report(kind, here, &projects, since);

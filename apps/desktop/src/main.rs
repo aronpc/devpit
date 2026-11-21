@@ -294,6 +294,7 @@ mod run_switch;
 mod runs;
 mod saves;
 mod schedules;
+mod schedules_boundary;
 mod search;
 mod secret_scan;
 mod session_bus;

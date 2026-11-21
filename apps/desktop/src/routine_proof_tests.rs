@@ -361,7 +361,11 @@ fn the_turn(note: &RoutineLetter, repos: &[&Repo], gh: &mut FakeGh) -> Ran {
 fn set(store: &Store, folder: &std::path::Path) -> String {
     let mut all = Vec::new();
     let id = saved(&mut all, None, dependabot(), FRIDAY).expect("saved");
-    crate::schedules::keep_routines(store, folder, &all).expect("kept");
+    crate::schedules_boundary::rework(store, folder, |kept| {
+        *kept = all.clone();
+        Ok(())
+    })
+    .expect("kept");
     assert_eq!(all[0].next_at, Some(FRIDAY + HALF_PAST_ONE));
     id
 }
@@ -386,7 +390,7 @@ fn the_dependabot_routine_runs_daily_at_0130_in_sao_paulo() {
     // 01:30 in São Paulo is 04:30 UTC; 01:30 UTC would be 22:30 the day
     // before in the zone, which is not when the person asked to run.
     let first = FRIDAY + HALF_PAST_ONE;
-    let mut all = crate::schedules::routines(&store, folder);
+    let mut all = crate::schedules_boundary::routines(&store, folder);
     assert_ne!(all[0].next_at, Some(FRIDAY + 90 * MINUTE));
 
     assert_eq!(due(&store, folder, &all, first - MINUTE), 0, "not due yet");
@@ -404,7 +408,7 @@ fn the_dependabot_routine_runs_daily_at_0130_in_sao_paulo() {
             at + MINUTE,
         )
         .expect("landed");
-        all = crate::schedules::routines(&store, folder);
+        all = crate::schedules_boundary::routines(&store, folder);
         assert_eq!(
             all[0].next_at,
             Some(tomorrow),
@@ -466,7 +470,7 @@ fn the_dependabot_routine_considers_only_open_security_pulls_from_aronpc_and_mqx
     let (dir, store) = state();
     let folder = dir.path();
     let id = set(&store, folder);
-    let all = crate::schedules::routines(&store, folder);
+    let all = crate::schedules_boundary::routines(&store, folder);
     let first = FRIDAY + HALF_PAST_ONE;
     let mut runs = routine_runs::read(&store, folder);
     let ones = letters(&store, folder, &all, &mut runs, ZONE, false, first).expect("read");
@@ -583,7 +587,7 @@ fn running_the_dependabot_routine_twice_creates_one_card_per_pull_request() {
     // Day one: two open security pull requests. Before the turn runs, its
     // delivery is busy once — the tick that comes while the letter is out
     // waits, and nothing counts: no failure, the one execution still there.
-    let all = crate::schedules::routines(&store, folder);
+    let all = crate::schedules_boundary::routines(&store, folder);
     let mut runs = routine_runs::read(&store, folder);
     let ones = letters(&store, folder, &all, &mut runs, ZONE, false, first).expect("read");
     assert_eq!(ones.len(), 1);
@@ -623,13 +627,13 @@ fn running_the_dependabot_routine_twice_creates_one_card_per_pull_request() {
     );
     assert_eq!(retry.conversation, day_one.pending.conversation);
     assert_eq!(
-        crate::schedules::routines(&store, folder)[0].next_at,
+        crate::schedules_boundary::routines(&store, folder)[0].next_at,
         Some(first),
         "nothing was delivered: no due time moved"
     );
 
     // The retry delivers: the turn runs, claims both, the run closes.
-    let all = crate::schedules::routines(&store, folder);
+    let all = crate::schedules_boundary::routines(&store, folder);
     let mut runs = routine_runs::read(&store, folder);
     let ones = letters(
         &store,
@@ -672,7 +676,7 @@ fn running_the_dependabot_routine_twice_creates_one_card_per_pull_request() {
     // Day two: the turn is delivered and errors. It counts — the failure
     // and the day — but no errand ran, and its conversation is history.
     let second = first + DAY;
-    let all = crate::schedules::routines(&store, folder);
+    let all = crate::schedules_boundary::routines(&store, folder);
     let mut runs = routine_runs::read(&store, folder);
     let ones = letters(&store, folder, &all, &mut runs, ZONE, false, second).expect("read");
     assert_eq!(ones.len(), 1);
@@ -706,7 +710,7 @@ fn running_the_dependabot_routine_twice_creates_one_card_per_pull_request() {
             Pr::dependabot(59, vec!["security"], "CLOSED"),
         ],
     )]);
-    let all = crate::schedules::routines(&store, folder);
+    let all = crate::schedules_boundary::routines(&store, folder);
     let mut runs = routine_runs::read(&store, folder);
     let ones = letters(&store, folder, &all, &mut runs, ZONE, false, third).expect("read");
     assert_eq!(ones.len(), 1);
@@ -798,7 +802,7 @@ fn the_dependabot_routine_cannot_start_work_merge_or_approve() {
     let (dir, store) = state();
     let folder = dir.path();
     let id = set(&store, folder);
-    let all = crate::schedules::routines(&store, folder);
+    let all = crate::schedules_boundary::routines(&store, folder);
     let first = FRIDAY + HALF_PAST_ONE;
     let mut runs = routine_runs::read(&store, folder);
     let ones = letters(&store, folder, &all, &mut runs, ZONE, false, first).expect("read");
