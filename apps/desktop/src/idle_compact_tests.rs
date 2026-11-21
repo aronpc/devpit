@@ -47,6 +47,7 @@ fn turn<'a>(command: &'a str, cwd: &'a Path) -> Say<'a> {
         fork_at: None,
         permission: None,
         disallowed: &[],
+        allowed: &[],
         settings: None,
         setting_sources: None,
         mcp_config: None,

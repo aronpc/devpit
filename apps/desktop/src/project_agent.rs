@@ -367,6 +367,7 @@ fn start(wake: &Wake, session: Option<&str>) -> Result<Live, String> {
         fork_at: None,
         permission: Some(READ_ONLY),
         disallowed: &denied,
+        allowed: &[],
         settings: None,
         // The person's own settings: a repository's allow rules would widen
         // what plan mode lets an agent nobody asked to start run.

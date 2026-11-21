@@ -35,6 +35,8 @@ pub struct Say<'a> {
     pub permission: Option<&'a str>,
     /// Tools and commands refused whatever the profile's settings allow.
     pub disallowed: &'a [&'a str],
+    /// The only tools this turn is offered, by name; empty, all of them.
+    pub allowed: &'a [&'a str],
     /// devpit's hook settings. A supervised turn asks through the
     /// `PreToolUse` hook, and a turn without it has nobody to ask: the CLI,
     /// printing rather than talking, refuses every write instead.
@@ -81,6 +83,7 @@ pub fn say(
     mut on_part: impl FnMut(Part),
     mut on_start: impl FnMut(u32),
 ) -> Result<Said, AgentError> {
+    crate::talk_args::tools_gate(driver, turn)?;
     let wire = driver.wire();
     let argv = wire.argv(turn);
     let mut child = own_group(&mut devpit_pty::host_env::command(turn.command))

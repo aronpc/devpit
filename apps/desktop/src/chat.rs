@@ -208,6 +208,7 @@ pub async fn chat_send(
             fork_at: forking.as_deref(),
             permission: mode.as_deref(),
             disallowed: &[],
+            allowed: &[],
             settings: hooks.as_deref(),
             setting_sources: None,
             mcp_config: mcp.as_deref(),

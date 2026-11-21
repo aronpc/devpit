@@ -80,6 +80,7 @@ impl Resident {
                 on(heard);
             }
         });
+        crate::talk_args::tools_gate(driver.as_ref(), turn)?;
         let wire = driver.wire();
         let mut child = crate::talk::own_group(&mut devpit_pty::host_env::command(turn.command))
             .args(wire.argv(turn))

@@ -391,6 +391,7 @@ fn resumed(
         fork_at: None,
         permission: mode,
         disallowed: &[],
+        allowed: &[],
         settings: hooks.as_deref(),
         setting_sources: None,
         mcp_config: mcp.as_deref(),

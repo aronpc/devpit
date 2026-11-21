@@ -4,7 +4,9 @@
 //! rejects an unknown one before doing any work, and a turn that fails on its
 //! first line looks, from the window, like an agent that never answered.
 
+use crate::driver::Driver;
 use crate::talk::Say;
+use crate::AgentError;
 
 /// The arguments a chat turn is started with.
 ///
@@ -61,6 +63,12 @@ pub(crate) fn argv(turn: &Say<'_>) -> Vec<String> {
         argv.push("--permission-mode".to_owned());
         argv.push(mode.to_owned());
     }
+    // The only tools the turn is offered, `--tools` as the CLI's own help
+    // lists it (measured on 2.1.330). One `=` each, like the refusals
+    // below: a shell rule can hold a space, and must stay one word.
+    for tool in turn.allowed {
+        argv.push(format!("--tools={tool}"));
+    }
     // One `=` each, like the folders below: a rule can hold a space.
     for tool in turn.disallowed {
         argv.push(format!("--disallowedTools={tool}"));
@@ -80,6 +88,19 @@ pub(crate) fn argv(turn: &Say<'_>) -> Vec<String> {
     }
 
     argv
+}
+
+/// A turn that names the only tools it may be offered can run only on a
+/// driver that imposes the list. Any other is refused here, before the CLI
+/// is started: running it with every tool is the one failure a routine must
+/// not have.
+pub(crate) fn tools_gate(driver: &dyn Driver, turn: &Say<'_>) -> Result<(), AgentError> {
+    if turn.allowed.is_empty() || driver.allowlists_tools() {
+        return Ok(());
+    }
+    Err(AgentError::Unreadable(
+        "this CLI cannot be handed a tool list, so the turn was refused".to_owned(),
+    ))
 }
 
 /// Claude Code leaves its Artifact tools out of a printing session unless

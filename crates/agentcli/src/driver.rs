@@ -65,6 +65,11 @@ pub trait Driver: Send + Sync {
         true
     }
 
+    /// Whether the CLI can be handed the only tools a turn is offered.
+    fn allowlists_tools(&self) -> bool {
+        false
+    }
+
     /// Reads one line of output.
     fn read(&self, line: &str) -> Read;
 
@@ -116,6 +121,10 @@ impl Driver for Claude {
 
     fn effort_default(&self) -> Option<&'static str> {
         Some("high")
+    }
+
+    fn allowlists_tools(&self) -> bool {
+        true
     }
 
     fn read(&self, line: &str) -> Read {

@@ -116,6 +116,7 @@ fn turn<'a>(
         fork_at: None,
         permission: Some(permission),
         disallowed: &[],
+        allowed: &[],
         settings: None,
         setting_sources: None,
         mcp_config: None,

@@ -15,6 +15,7 @@ fn turn(budget: Option<f64>) -> Say<'static> {
         fork_at: None,
         permission: None,
         disallowed: &[],
+        allowed: &[],
         settings: None,
         setting_sources: None,
         mcp_config: None,
@@ -91,6 +92,7 @@ fn the_next_turn_resumes_the_session_this_one_ended_in() {
         fork_at: None,
         permission: None,
         disallowed: &[],
+        allowed: &[],
         settings: None,
         setting_sources: None,
         mcp_config: None,
@@ -695,4 +697,143 @@ fn an_oversized_cancel_request_line_ends_the_turn_with_an_error() {
     assert!(said.end.is_error);
     assert_eq!(said.end.stop_reason.as_deref(), Some("output_too_large"));
     assert!(text.contains("longer than"), "{text}");
+}
+
+/// What a stand-in CLI was started with, one argument per line, for a turn
+/// offered `named` tools and no others.
+#[cfg(unix)]
+fn started_args(named: &'static [&'static str]) -> Vec<String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cli = dir.path().join("fake-claude");
+    std::fs::write(
+        &cli,
+        "#!/bin/sh\nread -r _prompt\nprintf '%s\\n' \"$@\" > \"$0.args\"\n\
+         printf '{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"s\",\"total_cost_usd\":0}\\n'\n",
+    )
+    .expect("script");
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let command = cli.to_string_lossy().into_owned();
+    let turn = Say {
+        command: &command,
+        cwd: dir.path(),
+        allowed: named,
+        ..turn(None)
+    };
+    (0..5)
+        .find_map(|_| {
+            match crate::talk::say(&crate::driver::Claude::default(), &turn, |_| {}, |_| {}) {
+                Err(crate::AgentError::NotInstalled) => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    None
+                }
+                other => Some(other),
+            }
+        })
+        .expect("the stand-in never started")
+        .expect("a turn");
+    std::fs::read_to_string(dir.path().join("fake-claude.args"))
+        .expect("the stand-in noted its line")
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A routine names the tools its turn is offered — shell rules included —
+/// and each name reaches the CLI as its own word: nothing is joined, split
+/// or handed to a shell on the way.
+#[cfg(unix)]
+#[test]
+fn a_routine_turn_is_started_with_only_its_named_tools() {
+    const NAMED: &[&str] = &["Bash(gh pr list:*)", "Bash(gh pr view:*)", "Read"];
+    let said = started_args(NAMED);
+    for tool in NAMED {
+        assert!(
+            said.contains(&format!("--tools={tool}")),
+            "the named tool did not reach the CLI as its own word: {said:?}"
+        );
+    }
+    assert_eq!(
+        said.iter().filter(|one| one.starts_with("--tools")).count(),
+        NAMED.len(),
+        "the CLI was started with tools the routine did not name: {said:?}"
+    );
+    assert!(
+        !started_args(&[])
+            .iter()
+            .any(|one| one.starts_with("--tools")),
+        "a turn that names no tool was started with a tool list"
+    );
+}
+
+/// An allowed list says which tools exist; the denials say which of anything
+/// are refused. One is not the other's replacement, and both stay on the line.
+#[test]
+fn an_allowed_tool_list_does_not_remove_explicit_denials() {
+    let with = Say {
+        allowed: &["Bash(gh pr list:*)", "Read"],
+        disallowed: &["Edit"],
+        ..turn(None)
+    };
+    let said = argv(&with);
+    assert!(said.contains(&"--tools=Bash(gh pr list:*)".to_owned()));
+    assert!(said.contains(&"--tools=Read".to_owned()));
+    assert!(said.contains(&"--disallowedTools=Edit".to_owned()));
+}
+
+/// A driver that cannot impose a tool list refuses the turn before the CLI
+/// is started, rather than run it with every tool: falling back to wide
+/// access is the one failure a routine must not have.
+#[cfg(unix)]
+#[test]
+fn a_driver_without_tool_allowlisting_refuses_a_routine_turn() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+
+    struct Plain;
+    impl crate::driver::Driver for Plain {
+        fn name(&self) -> &'static str {
+            "plain"
+        }
+        fn wire(&self) -> Arc<dyn crate::wire::Wire> {
+            Arc::new(crate::wire::Claude)
+        }
+        fn models(&self) -> &'static [&'static str] {
+            &[]
+        }
+        fn read(&self, _line: &str) -> crate::driver::Read {
+            crate::driver::Read::Nothing
+        }
+        fn session(&self, _line: &str) -> Option<String> {
+            None
+        }
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cli = dir.path().join("fake-claude");
+    std::fs::write(
+        &cli,
+        "#!/bin/sh\nread -r _prompt\ntouch ran\n\
+         printf '{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"s\",\"total_cost_usd\":0}\\n'\n",
+    )
+    .expect("script");
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let command = cli.to_string_lossy().into_owned();
+    let turn = Say {
+        command: &command,
+        cwd: dir.path(),
+        allowed: &["Read"],
+        ..turn(None)
+    };
+    let said = crate::talk::say(&Plain, &turn, |_| {}, |_| {});
+    assert!(
+        matches!(&said, Err(crate::AgentError::Unreadable(_))),
+        "the turn was not refused: {:?}",
+        said.err()
+    );
+    assert!(
+        !dir.path().join("ran").exists(),
+        "the CLI was started anyway"
+    );
 }
