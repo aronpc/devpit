@@ -111,13 +111,15 @@ pub(crate) fn with_notice(
 
 /// `prompt` under its notices, where it came from first: each its own
 /// paragraph, which is how the person's words are told apart from them.
+///
+/// A routine's turn has no notice of its own: its prompt arrives already
+/// marked as devpit's message ([`crate::routine_turn::marked`]), because the
+/// whole of it is devpit's word rather than the person's under a note.
 pub(crate) fn notices(from: Option<&TurnFrom>, since: Option<&str>, prompt: &str) -> String {
     let origin = from.and_then(|from| match from {
         TurnFrom::Remote => Some(devpit_agentcli::person::FROM_THE_REMOTE.to_owned()),
         TurnFrom::Channel { id } => devpit_agentcli::person::from_channel(id),
-        TurnFrom::Routine { id } => Some(devpit_agentcli::person::by_devpit(&format!(
-            "the routine {id}'s turn, as the person scheduled it"
-        ))),
+        TurnFrom::Routine { .. } => None,
     });
     origin
         .as_deref()

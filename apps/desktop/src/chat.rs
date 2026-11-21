@@ -39,10 +39,6 @@ pub(crate) fn now() -> f64 {
         .unwrap_or_default()
 }
 
-fn id(prefix: &str) -> String {
-    format!("{prefix}_{}", ulid::Ulid::generate())
-}
-
 /// [`crate::chat_window::chat_history`], whole, on the calling thread.
 pub(crate) fn chat_history_now(
     project_id: String,
@@ -105,16 +101,18 @@ pub async fn chat_send(
         ));
     };
     // Which account this turn spends, as a terminal's line and a step's runner
-    // carry it, and the conversation its hooks name. The language rides too.
+    // carry it, and the conversation its hooks name. The language rides too,
+    // and a routine's turn carries its origin in with them, to every process
+    // it spawns.
     let locale = crate::session_locale::of_conversation(&conversation_id, head.is_none());
     crate::orchestrator::born(&project_id, locale, head.is_none());
-    let env = crate::chat_turn::env_of(locale, &profile, &conversation_id);
+    let env = crate::chat_turn::env_of(locale, &profile, &conversation_id, from.as_ref());
     let mcp = crate::agent_reach::chat_mcp(locale, &profile);
     let reach = crate::orchestrator::reaches(&project_id);
     let address = crate::orchestrator::address_of(&project_id);
 
     let file = conversation_path(&sessions, &conversation_id);
-    let turn_id = id("turn");
+    let turn_id = format!("turn_{}", ulid::Ulid::generate());
 
     // Claimed before anything is written or sent, and released by the guard
     // however this returns. Nothing new once an update is about to go in: a
@@ -162,6 +160,9 @@ pub async fn chat_send(
     };
     let on_frame = crate::chat_pace::paced(on_frame);
 
+    // A routine's prompt is devpit's message, never the person's: marked
+    // before the transcript or the CLI sees it, so it is no one's approval.
+    let prompt = crate::routine_turn::marked(from.as_ref(), &prompt);
     let (asked, opened) = crate::chat_turn::messages(&turn_id, &prompt, now() * 1000.0);
     let answer_id = opened.id.clone();
     for message in [&asked, &opened] {

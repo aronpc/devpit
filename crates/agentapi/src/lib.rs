@@ -27,6 +27,7 @@ mod lean;
 mod listing;
 pub mod mcp;
 mod mcp_pt_br;
+pub mod origin;
 pub mod remote_mcp;
 mod rest_pt_br;
 pub mod skills;

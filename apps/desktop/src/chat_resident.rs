@@ -714,16 +714,29 @@ pub(crate) fn interrupt(app: &AppHandle, conversation_id: &str) -> bool {
 }
 
 /// The flags only a new process takes. Model and mode are switched on the
-/// running one.
-fn started_as(turn: &Say<'_>) -> String {
+/// running one; the tools the turn is offered and the origin its environment
+/// carries are not — a process started without them is not the one to take a
+/// turn that needs them, and it is replaced rather than switched.
+pub(crate) fn started_as(turn: &Say<'_>) -> String {
     format!(
-        "{}|{:?}|{}|{}|{:?}",
+        "{}|{:?}|{}|{}|{:?}|{}|{}",
         turn.command,
         turn.effort,
         turn.cwd.display(),
         turn.add_dirs.join(":"),
-        turn.name
+        turn.name,
+        turn.allowed.join(","),
+        origin_in(turn.env).unwrap_or(""),
     )
+}
+
+/// The origin a turn's environment carries, if any: part of what a process
+/// must have been started with to serve the turn, because its children
+/// inherit the environment of the start, not of the switch.
+fn origin_in(env: &[(String, String)]) -> Option<&str> {
+    env.iter()
+        .find(|(key, _)| key == devpit_agentapi::origin::ORIGIN_ENV)
+        .map(|(_, value)| value.as_str())
 }
 
 /// The control requests that bring a process in `model` and `mode` to the

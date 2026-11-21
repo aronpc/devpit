@@ -118,7 +118,7 @@ fn profile() -> devpit_rpc::Profile {
 /// What one turn of a conversation is started with: its variable, its MCP
 /// file and the notice heading the person's words.
 fn turn_in(locale: SessionLocale, id: &str, root: &std::path::Path) -> (String, String, String) {
-    let env = crate::chat_turn::env_of(locale, &profile(), id);
+    let env = crate::chat_turn::env_of(locale, &profile(), id, None);
     let var = env
         .iter()
         .rev()

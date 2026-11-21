@@ -84,7 +84,11 @@ pub fn ask(root: &Path, method: &str, params: Value, cwd: &Path) -> Result<Value
     let author = std::env::var("DEVPIT_AGENT_ID").unwrap_or_default();
     // The account the asking session runs on, which its reviewers follow.
     let config_dir = std::env::var("CLAUDE_CONFIG_DIR").ok();
-    let body = json!({ "method": method, "params": params, "cwd": cwd.display().to_string(), "author": author, "configDir": config_dir, "locale": crate::mcp::locale() }).to_string();
+    // Where the asking turn came from, when it is one of devpit's own: read
+    // off the environment every process of the turn inherited, so a routine's
+    // questions say so from whichever depth they are asked.
+    let turn_origin = crate::origin::of_turn();
+    let body = json!({ "method": method, "params": params, "cwd": cwd.display().to_string(), "author": author, "configDir": config_dir, "locale": crate::mcp::locale(), "turnOrigin": turn_origin }).to_string();
     let mut stream = TcpStream::connect(&address).map_err(|_| closed())?;
     let _ = stream.set_read_timeout(Some(wait_for(method)));
     let _ = stream.set_write_timeout(Some(WAIT));

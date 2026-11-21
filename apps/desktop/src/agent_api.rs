@@ -47,6 +47,11 @@ pub(crate) struct Asked {
     /// from an older server, which is English.
     #[serde(default)]
     pub locale: Option<String>,
+    /// Where the asking turn came from, when it is one of devpit's own — a
+    /// routine's, carried in the environment its processes inherited.
+    /// Transport only: what an origin allows is decided where it is read.
+    #[serde(default, rename = "turnOrigin")]
+    pub turn_origin: Option<String>,
 }
 
 impl Asked {
@@ -256,6 +261,7 @@ fn respond_in(
         author: asked.author.clone(),
         config_dir: asked.config_dir.clone(),
         locale: asked.locale.clone(),
+        turn_origin: asked.turn_origin.clone(),
     };
     let text = |name: &str| {
         asked
@@ -548,6 +554,7 @@ fn respond_in(
         author: asked.author.clone(),
         config_dir: asked.config_dir.clone(),
         locale: asked.locale.clone(),
+        turn_origin: asked.turn_origin.clone(),
     };
     let text = |name: &str| {
         asked
