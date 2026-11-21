@@ -250,20 +250,21 @@ pub async fn schedules_list(
     .await
 }
 
-/// `schedule.routine_save` — a routine the person set, new or changed.
+/// `schedule.routine_save` — a routine the person set, new or changed: a
+/// free prompt on a cadence, or one of the four warnings carried over.
 #[tauri::command]
 #[specta::specta]
 pub async fn schedule_routine_save(
     app: AppHandle,
     project_id: String,
     id: Option<String>,
-    routine: Warning,
+    routine: Routine,
 ) -> Result<Schedules, RpcError> {
     crate::off_main::blocking(move || {
         let (store, here, projects) = opened(&project_id)?;
         let folder = Path::new(&here.root_path);
         let mut all = routines(&store, folder);
-        saved(&mut all, id.as_deref(), as_routine(&routine), now())?;
+        saved(&mut all, id.as_deref(), routine, now())?;
         keep_routines(&store, folder, &all)?;
         told(&app, &project_id);
         Ok(listed(&store, &here, &projects, now()))

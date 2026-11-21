@@ -779,8 +779,11 @@ export const commands = {
 	 *  `offset_minutes` from UTC, reads them.
 	 */
 	schedulesList: (projectId: string, zone: string, offsetMinutes: number) => typedError<Schedules, RpcError>(__TAURI_INVOKE("schedules_list", { projectId, zone, offsetMinutes })),
-	/**  `schedule.routine_save` — a routine the person set, new or changed. */
-	scheduleRoutineSave: (projectId: string, id: string | null, routine: Warning) => typedError<Schedules, RpcError>(__TAURI_INVOKE("schedule_routine_save", { projectId, id, routine })),
+	/**
+	 *  `schedule.routine_save` — a routine the person set, new or changed: a
+	 *  free prompt on a cadence, or one of the four warnings carried over.
+	 */
+	scheduleRoutineSave: (projectId: string, id: string | null, routine: Routine) => typedError<Schedules, RpcError>(__TAURI_INVOKE("schedule_routine_save", { projectId, id, routine })),
 	/**  `schedule.routine_pause` — a routine paused or resumed. */
 	scheduleRoutinePause: (projectId: string, id: string, pause: boolean) => typedError<Schedules, RpcError>(__TAURI_INVOKE("schedule_routine_pause", { projectId, id, pause })),
 	/**  `schedule.routine_delete` — a routine gone. */
@@ -2479,6 +2482,19 @@ export type Briefing = {
 	since: number | null,
 	lines: string[],
 };
+
+/**  When a routine runs: at one time on some days, or every so many minutes. */
+export type Cadence = 
+/**
+ *  Minutes since midnight on `days` (0 = Sunday; empty is every day) in
+ *  `zone`, which sits `offset_minutes` from UTC as the window last saw it.
+ */
+{ kind: "fixed"; minute: number; days: number[]; zone: string; offsetMinutes: number } | 
+/**
+ *  Every `every_minutes` minutes, never fewer than
+ *  [`LEAST_INTERVAL_MINUTES`]: a day holds at most [`MOST_RUNS_A_DAY`].
+ */
+{ kind: "interval"; everyMinutes: number };
 
 /**
  *  Card dates and reminders as a calendar on devpit.app, for a calendar app
@@ -5961,6 +5977,20 @@ export type Removed = {
 
 /**  Who said it. */
 export type Role = "user" | "assistant" | "system";
+
+/**
+ *  A routine as the person set it: the free prompt the orchestrator is to
+ *  run, or one of the four warnings carried over from the closed format —
+ *  kept as the warning it was, and rewritten on disk only when the person
+ *  saves the routine anew.
+ */
+export type Routine = 
+/**  A free prompt, run on one cadence. */
+{ kind: "prompt"; 
+/**  What the orchestrator is told, in the person's own words. */
+prompt: string; cadence: Cadence } | 
+/**  One of the four warnings, preserved: it still only tells. */
+{ kind: "warning"; warning: RoutineKind; minute: number; days: number[]; zone: string; offsetMinutes: number };
 
 /**  What a routine tells when it runs. */
 export type RoutineKind = 
