@@ -564,3 +564,9 @@ pub async fn assistant_heartbeat_set(heartbeat: Heartbeat) -> Result<Heartbeat, 
 #[cfg(test)]
 #[path = "assistant_watch_tests.rs"]
 mod tests;
+
+/// The Dependabot case proved as one flow, off the network: the clock's own
+/// path, with the model's half played from fixtures.
+#[cfg(test)]
+#[path = "routine_proof_tests.rs"]
+mod routine_proof;
