@@ -23,6 +23,7 @@ mod plans;
 mod plugins;
 pub mod project_runs;
 mod projects;
+mod pull_cards;
 mod reminders;
 mod run_attempts;
 mod runs;
@@ -99,6 +100,7 @@ pub mod limits {
 }
 pub use plugins::{DRAWINGS_PLUGIN, DRAWING_EXTENSION};
 pub use projects::ProjectRow;
+pub use pull_cards::{PullClaim, PullRequest};
 pub use reminders::ReminderRow;
 pub use settings::key as preference;
 pub use synced::{PluginRow, SyncedProject};

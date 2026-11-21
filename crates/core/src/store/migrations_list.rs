@@ -962,4 +962,30 @@ CREATE UNIQUE INDEX run_one_successor ON run(previous_attempt)
     WHERE previous_attempt IS NOT NULL;
 "#,
     },
+    // Migration 037 — a pull request claimed as a card, once per project.
+    Migration {
+        version: 37,
+        sql: r#"
+-- The dedup of claimed pull requests. Host, repository (`owner/name`) and
+-- number say which pull request it is; the project says whose card it
+-- became — two projects sharing a repository hold a claim each, and a key
+-- without the project would hand the second one the first one's card.
+--
+-- The primary key is the arbiter: a second claim of the same pull request
+-- is refused by the index, not by a check made before the insert that two
+-- writers can both pass. Additive — no table that holds cards is touched.
+CREATE TABLE pull_request_claim (
+    host        TEXT NOT NULL,
+    repository  TEXT NOT NULL,
+    number      INTEGER NOT NULL,
+    project_id  TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+    -- The claim goes with its card: the card deleted, the pull request may
+    -- be claimed again.
+    card_id     TEXT NOT NULL REFERENCES card(id) ON DELETE CASCADE,
+    url         TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    PRIMARY KEY (host, repository, number, project_id)
+);
+"#,
+    },
 ];

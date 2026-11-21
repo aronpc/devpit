@@ -254,6 +254,10 @@ fn a_row_written_before_a_migration_survives_it() {
         .expect("undo 033 to 035");
     store
         .conn()
+        .execute_batch("DROP TABLE pull_request_claim;")
+        .expect("undo 037");
+    store
+        .conn()
         .execute_batch("PRAGMA user_version = 16;")
         .expect("back to 16");
     drop(store);
