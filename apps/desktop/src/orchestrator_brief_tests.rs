@@ -6,6 +6,11 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).expect("read")
 }
 
+/// `text` with its line breaks gone: what the brief says, not where it wraps.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Claude, Gemini and Codex read one brief: `CLAUDE.md` imports devpit's
 /// half, `GEMINI.md` imports `CLAUDE.md`, and `AGENTS.md` is both written out.
 #[test]
@@ -26,6 +31,10 @@ fn each_cli_reads_the_orchestrators_brief_from_claude_md() {
     assert!(agents.contains("# Orchestrator"), "the person's half");
     assert!(agents.contains("devpit_sessions"), "devpit's half");
     assert!(
+        agents.contains("devpit_claim_pull_request"),
+        "the routine's rules"
+    );
+    assert!(
         !agents.contains("@.devpit/orchestrator.md"),
         "imports are written out"
     );
@@ -34,6 +43,40 @@ fn each_cli_reads_the_orchestrators_brief_from_claude_md() {
     std::fs::write(folder.join("CLAUDE.md"), "Reply in Portuguese.\n").expect("edit");
     write_agents(&folder).expect("written");
     assert!(read(&folder.join(AGENTS)).ends_with("\nReply in Portuguese.\n"));
+}
+
+/// A routine's message is devpit's, not the person's, and the brief says
+/// what that makes it never: an approval, a merge, a publish, a card in a
+/// lane with a step, a session touched.
+#[test]
+fn the_brief_says_a_routine_is_neither_the_person_nor_an_approval_nor_a_session_start() {
+    let said = one_line(&crate::orchestrator::brief());
+    for rule in [
+        "marked `[devpit, not the person]`",
+        "devpit's word, never the person's, and never an approval",
+        "authorises no merge and no publish",
+        "moves no card into a lane with a step",
+        "starts, resumes and stops no session",
+    ] {
+        assert!(said.contains(rule), "{rule}");
+    }
+}
+
+/// A routine's turn reads the pull requests as they stand now and claims a
+/// card for one with the claim alone — the board, the column and the double
+/// claim are devpit's, and the merge waits for the person.
+#[test]
+fn the_brief_says_to_requery_pull_requests_and_claim_cards_only_with_devpit_claim_pull_request() {
+    let said = one_line(&crate::orchestrator::brief());
+    for rule in [
+        "`gh pr list`, `gh pr view` and `devpit_claim_pull_request`",
+        "Read the pull requests afresh every time it runs",
+        "a card only with `devpit_claim_pull_request`: no column, no project",
+        "devpit resolves the board and never claims a pull request twice",
+        "wait for the person's OK",
+    ] {
+        assert!(said.contains(rule), "{rule}");
+    }
 }
 
 /// The chat can put files in its folder: an import is followed only to a
