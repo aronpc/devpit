@@ -50,6 +50,20 @@ pub(crate) fn routines(store: &Store, folder: &Path) -> Vec<Kept> {
     read(store, folder, ROUTINES)
 }
 
+/// The window's zone as it last said it: the zone an interval routine's
+/// day is counted in, which has no zone of its own.
+pub(crate) fn window(store: &Store, folder: &Path) -> (String, i32) {
+    let seen = store
+        .orchestrator_settings(folder)
+        .ok()
+        .map(|all| all[ZONE].clone())
+        .unwrap_or_default();
+    (
+        seen["zone"].as_str().unwrap_or("UTC").to_owned(),
+        seen["offsetMinutes"].as_i64().unwrap_or(0) as i32,
+    )
+}
+
 pub(crate) fn keep_routines(store: &Store, folder: &Path, all: &[Kept]) -> Result<(), RpcError> {
     Ok(store.set_orchestrator_setting(folder, ROUTINES, json!(all))?)
 }
@@ -100,7 +114,12 @@ pub(crate) fn listed(store: &Store, here: &Project, projects: &[Project], now: i
             title: row.title,
             project_id: Some(row.project_id),
         });
+    let states = crate::routine_runs::read(store, folder);
+    let conversations = crate::routine_history::read(store, folder);
+    let zone = window(store, folder);
     let routines = routines(store, folder).into_iter().map(|kept| {
+        let runs =
+            crate::routine_runs::seen(&states, &conversations, &kept, (&zone.0, zone.1), now);
         Schedule {
             id: kept.id,
             kind: ScheduleKind::Routine,
@@ -124,7 +143,7 @@ pub(crate) fn listed(store: &Store, here: &Project, projects: &[Project], now: i
             },
             last_run: kept.last_run.map(|at| at as f64),
             routine: carried(&kept.routine),
-            runs: None,
+            runs: Some(runs),
         }
     });
     let mut schedules: Vec<Schedule> = routines.chain(reminders).collect();
