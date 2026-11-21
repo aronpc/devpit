@@ -24,7 +24,8 @@ use serde_json::{json, Value};
 use crate::routine_delivery::{landed, letter, letters};
 use crate::routine_runs;
 use crate::routine_schedule::saved;
-use crate::session_bus::{self, RoutineLetter};
+use crate::session_bus;
+use crate::session_bus::routine_handoff::{self, RoutineLetter};
 
 /// Friday 2026-11-13, 00:00 UTC.
 const FRIDAY: i64 = 1_794_528_000;
@@ -292,7 +293,7 @@ struct Ran {
 /// names, and which pull requests its predicate ([`security_pull`]) takes.
 /// This stands where the CLI's agent sits; [`FakeGh`] is its whole world.
 fn the_turn(note: &RoutineLetter, repos: &[&Repo], gh: &mut FakeGh) -> Ran {
-    let ask = session_bus::routine_ask(
+    let ask = routine_handoff::routine_ask(
         note,
         &fresh(&note.conversation),
         Some("the-opener"),

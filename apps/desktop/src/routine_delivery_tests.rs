@@ -9,7 +9,7 @@ use devpit_rpc::{Cadence, Conversation, Kept, Routine, TurnEnd, TurnFrom};
 use super::{landed, letter, letters};
 use crate::routine_runs;
 use crate::routine_schedule::saved;
-use crate::session_bus;
+use crate::session_bus::{self, routine_handoff};
 
 /// Friday 2026-11-13, 00:00 UTC.
 const FRIDAY: i64 = 1_794_528_000;
@@ -271,7 +271,7 @@ fn a_delivered_routine_turn_uses_its_fresh_conversation_and_restricted_origin() 
     assert_eq!(letter.conversation, one.pending.conversation);
     assert_eq!(letter.execution, one.pending.attempt);
     assert_eq!(letter.routine, one.routine);
-    let ask = session_bus::routine_ask(
+    let ask = routine_handoff::routine_ask(
         &letter,
         &fresh(&letter.conversation),
         Some("the-opener"),

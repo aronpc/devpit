@@ -10,11 +10,13 @@
 //! | never arrived      | stays, retried | counts   | given back     |
 //! | arrived, errored   | done           | counts   | counted        |
 //! | arrived, answered  | done           | resets   | counted        |
+//! | out, end unheard   | done           | stays    | counted        |
 //!
 //! The pending is written whole — its due, its conversation, its attempt —
-//! before the handoff, so a crash cannot deliver one turn twice: a retry
-//! is the same turn in the same conversation, and only the next execution
-//! opens another. `next_at` moves only once the prompt was delivered;
+//! before the handoff, and marked out before its turn starts, so a crash
+//! cannot deliver one turn twice: a retry is the same turn in the same
+//! conversation, and only the next execution opens another. `next_at`
+//! moves only once the prompt was delivered;
 //! until then the routine stays due, and every due that comes while one
 //! waits merges into it. The day is the orchestrator's own, in the
 //! window's zone — whatever zone a routine is timed in, switching zones
@@ -53,6 +55,10 @@ pub(crate) struct Pending {
     /// The handoff's own id, on disk before the handoff: a turn already
     /// delivered is not delivered twice after a crash.
     pub attempt: String,
+    /// Whether the handoff reached the chat: marked on disk before the
+    /// turn starts, so a devpit that comes back after a fall hands no
+    /// second copy of the same prompt — it closes the run instead.
+    pub delivered: bool,
     /// The day this execution's delivery holds a slot of, in the window's
     /// zone: taken when it opens, given back only by a handoff that never
     /// left, counted when the turn it delivered settles.
@@ -166,6 +172,7 @@ pub(crate) fn opened(
         due_at: now,
         conversation: ulid::Ulid::generate().to_string().to_lowercase(),
         attempt: ulid::Ulid::generate().to_string().to_lowercase(),
+        delivered: false,
         slot: None,
     });
     pending.slot = Some(day);
@@ -176,7 +183,8 @@ pub(crate) fn opened(
 
 /// The handoff failed on the way: the pending stays as it is — the same
 /// conversation, the same attempt, a retry is the same turn — and the
-/// failure counts. The slot it held goes back to the day, for whichever
+/// failure counts. The letter never left, so the delivery mark comes off
+/// with the slot it held, which goes back to the day, for whichever
 /// routine runs next; the retry takes one when it goes. The third
 /// failure in a row pauses the routine.
 pub(crate) fn unhanded(runs: &mut Runs, kept: &mut Kept) {
@@ -185,6 +193,7 @@ pub(crate) fn unhanded(runs: &mut Runs, kept: &mut Kept) {
     };
     if let Some(pending) = one.pending.as_mut() {
         pending.slot = None;
+        pending.delivered = false;
     }
     one.failures += 1;
     if one.failures >= MOST_FAILED_RUNS {
@@ -206,7 +215,7 @@ pub(crate) fn errored(
     window: (&str, i32),
     now: i64,
 ) {
-    closed(runs, history, kept, window, now, true);
+    closed(runs, history, kept, window, now, Streak::Grew);
 }
 
 /// The turn was delivered and answered: the pending is done, its
@@ -219,20 +228,30 @@ pub(crate) fn succeeded(
     window: (&str, i32),
     now: i64,
 ) {
-    closed(runs, history, kept, window, now, false);
+    closed(runs, history, kept, window, now, Streak::Reset);
+}
+
+/// What a run's ending does to the streak of failed runs.
+enum Streak {
+    /// One more failed run.
+    Grew,
+    /// Answered: the streak is over.
+    Reset,
+    /// End unheard: neither.
+    Kept,
 }
 
 /// One delivered turn, whatever it answered: the pending is done and its
 /// conversation is history, the day counts one delivered run, and
-/// `next_at` moves — the prompt was delivered. `failed` says whether the
-/// streak of failed runs grew or reset.
+/// `next_at` moves — the prompt was delivered. `streak` says what the
+/// ending did to the failed runs in a row.
 fn closed(
     runs: &mut Runs,
     history: &mut All,
     kept: &mut Kept,
     window: (&str, i32),
     now: i64,
-    failed: bool,
+    streak: Streak,
 ) {
     turned(runs, window, now);
     runs.day.count += 1;
@@ -240,13 +259,33 @@ fn closed(
         if let Some(pending) = one.pending.take() {
             crate::routine_history::linked(history, &kept.id, &pending.conversation);
         }
-        one.failures = if failed { one.failures + 1 } else { 0 };
+        match streak {
+            Streak::Grew => one.failures += 1,
+            Streak::Reset => one.failures = 0,
+            Streak::Kept => {}
+        }
         if one.failures >= MOST_FAILED_RUNS {
             kept.paused = true;
         }
     }
     kept.last_run = Some(now);
     kept.next_at = Some(crate::routine_schedule::next_run(&kept.routine, now));
+}
+
+/// The turn was handed to the chat and its end was never heard — devpit
+/// fell over between the handoff and the ending. The run still closes:
+/// the prompt was delivered, so the pending is done, its conversation is
+/// history, the day counts one delivered run and `next_at` moves; the
+/// streak of failed runs stays exactly as it stands, for an end unheard
+/// is neither a failure nor a success.
+pub(crate) fn unknown(
+    runs: &mut Runs,
+    history: &mut All,
+    kept: &mut Kept,
+    window: (&str, i32),
+    now: i64,
+) {
+    closed(runs, history, kept, window, now, Streak::Kept);
 }
 
 /// How a routine's runs stand for the person: the pending execution that

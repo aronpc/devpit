@@ -7,8 +7,10 @@
 //! and moves no due time, and a paused routine holds its own, so what came
 //! due under either is one execution when it lifts. A busy delivery waits
 //! and counts nothing; a letter that never left keeps its pending, counts
-//! a failure and gives its slot back; a turn that ran closes the run
-//! where it landed — [`crate::routine_runs`] holds what each ending does.
+//! a failure and gives its slot back; a letter whose end was never heard
+//! is closed on the first clock after the fall, counted and never resent;
+//! a turn that ran closes the run where it landed — [`crate::routine_runs`]
+//! holds what each ending does.
 
 use std::path::{Path, PathBuf};
 
@@ -17,7 +19,7 @@ use devpit_rpc::{Kept, Routine, RpcError, TurnEnd};
 use tauri::{AppHandle, Emitter};
 
 use crate::routine_runs::{Pending, Runs};
-use crate::session_bus::{self, RoutineDeliveryResult, RoutineLetter};
+use crate::session_bus::routine_handoff::{self, Outcome, RoutineDeliveryResult, RoutineLetter};
 
 /// One due routine's letter, ready for the bus: what it says, and the one
 /// execution it runs as.
@@ -53,6 +55,17 @@ pub(crate) fn letters(
         if kept.paused || kept.next_at.is_none_or(|at| at > now) {
             continue;
         }
+        // A pending whose letter is already out is not handed again: its
+        // end was never heard, and the clock's first step closes it. This
+        // refuses it even on the tick that finds it still there.
+        if runs
+            .of
+            .get(&kept.id)
+            .and_then(|one| one.pending.as_ref())
+            .is_some_and(|pending| pending.delivered)
+        {
+            continue;
+        }
         // None is the day's ceiling: nothing more until the zone's tomorrow.
         let Some(pending) = crate::routine_runs::opened(store, folder, runs, kept, window, now)?
         else {
@@ -78,30 +91,23 @@ pub(crate) fn letter(project: &str, one: &Delivery) -> RoutineLetter {
     }
 }
 
-/// The clock's step for one orchestrator: every due free prompt handed to
-/// the session bus, each as its execution's own turn.
+/// The clock's step for one orchestrator: runs whose letter went out and
+/// whose end was never heard are closed first, then every due free prompt
+/// is handed to the session bus, each as its execution's own turn.
 pub(crate) fn clock(
     app: &AppHandle,
     store: &Store,
     folder: &Path,
     project: &str,
-    all: &[Kept],
     window: (&str, i32),
     now: i64,
 ) {
+    let paused = crate::pausing::paused();
+    let all = routine_handoff::unheard(store, folder, window, now, paused);
     let ones = {
         let _one = crate::schedules_boundary::closing();
         let mut runs = crate::routine_runs::read(store, folder);
-        letters(
-            store,
-            folder,
-            all,
-            &mut runs,
-            window,
-            crate::pausing::paused(),
-            now,
-        )
-        .unwrap_or_default()
+        letters(store, folder, &all, &mut runs, window, paused, now).unwrap_or_default()
     };
     for one in ones {
         deliver(app, folder, project, window, &one);
@@ -118,6 +124,8 @@ struct Closing {
     zone: String,
     offset: i32,
     id: String,
+    /// The execution's own attempt, as the handoff marks it out.
+    attempt: String,
 }
 
 impl Closing {
@@ -131,6 +139,33 @@ impl Closing {
             came,
         );
     }
+
+    /// The handoff reached the chat: the attempt marked out on disk,
+    /// before its turn starts.
+    fn handed(&self) -> Result<(), String> {
+        let Ok(store) = Store::open_default() else {
+            return Err("devpit's store did not open".to_owned());
+        };
+        routine_handoff::marked(&store, &self.folder, &self.id, &self.attempt)
+            .map_err(|err| err.message)
+    }
+
+    /// What the letter came to, as the durable state takes it.
+    fn came_to(&self, came: Outcome) {
+        match came {
+            Outcome::Ended(end) => self.settled(Some(&end)),
+            Outcome::NeverLeft => self.settled(None),
+            // The letter waits for the chat's own turn to end: nothing
+            // counts, and the mark comes off so the next clock hands the
+            // same attempt again.
+            Outcome::Waited => {
+                if let Ok(store) = Store::open_default() {
+                    let _ =
+                        routine_handoff::unmarked(&store, &self.folder, &self.id, &self.attempt);
+                }
+            }
+        }
+    }
 }
 
 /// Hands one due routine's letter to the session bus. A letter that never
@@ -143,9 +178,15 @@ fn deliver(app: &AppHandle, folder: &Path, project: &str, window: (&str, i32), o
         zone: window.0.to_owned(),
         offset: window.1,
         id: one.routine.clone(),
+        attempt: one.pending.attempt.clone(),
     };
     let hand = closing.clone();
-    match session_bus::deliver_routine(letter(project, one), move |came| hand.settled(came)) {
+    let mark = closing.clone();
+    match routine_handoff::deliver_routine(
+        letter(project, one),
+        move || mark.handed(),
+        move |came| hand.came_to(came),
+    ) {
         RoutineDeliveryResult::Delivered | RoutineDeliveryResult::Busy => {}
         RoutineDeliveryResult::Failed => closing.settled(None),
     }

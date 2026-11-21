@@ -420,7 +420,7 @@ fn tick(app: &AppHandle, now: i64) {
         // Due warnings move their routine on under the one hand, so a
         // routine the person saves, pauses or deletes while one runs is
         // kept, not written over by the clock's own write.
-        let Ok((ran, all)) =
+        let Ok((ran, _)) =
             crate::schedules_boundary::rework(&store, folder, |all| Ok(due(all, now)))
         else {
             continue;
@@ -446,15 +446,7 @@ fn tick(app: &AppHandle, now: i64) {
         // moves no due time, so what came due under one is one execution
         // when it lifts.
         let window = crate::schedules::window(&store, folder);
-        crate::routine_delivery::clock(
-            app,
-            &store,
-            folder,
-            &here.id,
-            &all,
-            (&window.0, window.1),
-            now,
-        );
+        crate::routine_delivery::clock(app, &store, folder, &here.id, (&window.0, window.1), now);
         // Paused, the heartbeat holds what it would say until the pause ends.
         let last = beat_of(&store, folder);
         if crate::pausing::paused()
