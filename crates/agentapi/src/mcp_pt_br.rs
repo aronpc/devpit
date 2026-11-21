@@ -222,6 +222,15 @@ pub(crate) fn said(name: &str) -> Option<&'static Said> {
                 ("summary", "O que fez e o que falta, como comentário no card."),
             ],
         },
+        "devpit_claim_pull_request" => &Said {
+            description: "Reivindicar um pull request como um card: a origem git do repositório escolhe o projeto, e a primeira coluna desse quadro para trabalho que espera e não executa passo escolhe a raia — projeto ou coluna que você passar são ignorados, porque o destino não é seu para escolher. O mesmo pull request é o mesmo card, não importa quantas vezes seja reivindicado, e o corpo do card guarda a URL do pull request.",
+            params: &[
+                ("repository", "O repositório onde o pull request vive: a URL HTTPS ou SSH, ou dono/nome."),
+                ("number", "O número do pull request."),
+                ("url", "A URL do pull request, guardada no card."),
+                ("title", "O título do card: o título do pull request."),
+            ],
+        },
         "devpit_move_card" => &Said {
             description: "Mover um card para outra coluna. Recusado para uma coluna que executa um passo, porque entrar nela inicia trabalho: peça à pessoa para movê-lo. Numa rodada vinda de um canal de chat, esse movimento é oferecido à pessoa como botão.",
             params: &[("project", ANOTHER_PROJECT)],

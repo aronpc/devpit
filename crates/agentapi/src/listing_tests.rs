@@ -327,3 +327,59 @@ fn the_orchestrator_is_offered_the_proposals_tool_and_a_session_is_not() {
     assert!(names(&orchestrator).contains(&"devpit_project_agent_proposals".to_owned()));
     assert!(!names(&session).contains(&"devpit_project_agent_proposals".to_owned()));
 }
+
+/// The claim is offered wherever a session works and takes no destination
+/// to pick: no `project`, no column — the repository decides — and no hint
+/// that it only reads, for it writes a card.
+#[test]
+fn the_pull_request_claim_is_offered_with_no_destination_to_pick() {
+    for seat in [Seat::default(), PROJECT] {
+        let listed = tools(&Offer::Off, &seat);
+        let claim = listed
+            .iter()
+            .find(|tool| tool["name"] == "devpit_claim_pull_request")
+            .unwrap_or_else(|| panic!("the claim was not offered to {seat:?}"));
+        let picks = &claim["inputSchema"]["properties"];
+        assert!(picks.get("project").is_none(), "a `project` to pick");
+        assert!(
+            picks.get("column").is_none() && picks.get("columnId").is_none(),
+            "a column to pick"
+        );
+        assert!(
+            claim["annotations"].is_null(),
+            "neither read-only nor destructive"
+        );
+        assert_eq!(
+            claim["inputSchema"]["required"],
+            json!(["repository", "number", "url", "title"])
+        );
+    }
+}
+
+/// The claim is asked of the app by the name the routine's limits allow:
+/// the tool's whole name is the method, or a routine's turn — which may
+/// claim and write nothing else — would be refused at the door.
+#[test]
+fn the_claim_is_asked_of_the_app_by_the_name_a_routine_may_ask() {
+    let asked = std::sync::Mutex::new((String::new(), Value::Null));
+    let ask = |method: &str, params: Value| -> Result<Value, String> {
+        *asked.lock().unwrap() = (method.to_owned(), params);
+        Ok(json!({ "claimed": true, "existing": false, "cardId": "card_1", "column": "col_1" }))
+    };
+    let said: Value = serde_json::from_str(
+        &handle_offering(
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"devpit_claim_pull_request","arguments":{"repository":"aronpc/devpit","number":7,"url":"https://github.com/aronpc/devpit/pull/7","title":"Fix it"}}}"#,
+            &ask,
+            true,
+            &Offer::Off,
+            &Seat::default(),
+        )
+        .expect("an answer"),
+    )
+    .expect("json");
+    assert_eq!(said["result"]["isError"], false);
+    let (method, params) = asked.into_inner().unwrap();
+    assert_eq!(method, "devpit_claim_pull_request");
+    assert_eq!(params["repository"], json!("aronpc/devpit"));
+    assert_eq!(params["number"], json!(7));
+}

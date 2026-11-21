@@ -106,7 +106,7 @@ pub(crate) fn says(params: &[(&'static str, &'static str)], under: &str, value: 
     }
 }
 
-pub(crate) const TOOLS: [Tool; 38] = [
+pub(crate) const TOOLS: [Tool; 39] = [
     Tool {
         name: "devpit_context",
         method: "context",
@@ -362,6 +362,20 @@ pub(crate) const TOOLS: [Tool; 38] = [
         input: || json!({ "type": "object", "properties": {
             "name": { "type": "string", "description": "The session's name, as devpit_sessions gives it, or its pane id." }
         }, "required": ["name"] }),
+    },
+    Tool {
+        name: "devpit_claim_pull_request",
+        // The method keeps the tool's whole name: that is the string the
+        // routine's limits reserved as the one write a routine's turn may
+        // make, so a claim asked from one passes the door's limits.
+        method: "devpit_claim_pull_request",
+        description: "Claim a pull request as one card: the repository's git origin picks the project, and that board's first column for waiting work that runs no step picks the lane — any project or column you pass is ignored, the destination not being yours to pick. The same pull request is the same card however often it is claimed, and the card's body keeps the pull request's URL.",
+        input: || json!({ "type": "object", "properties": {
+            "repository": { "type": "string", "description": "The repository the pull request lives in: its HTTPS or SSH URL, or owner/name." },
+            "number": { "type": "integer", "description": "The pull request's number." },
+            "url": { "type": "string", "description": "The pull request's URL, kept on the card." },
+            "title": { "type": "string", "description": "The card's title: the pull request's title." }
+        }, "required": ["repository", "number", "url", "title"] }),
     },
 ];
 

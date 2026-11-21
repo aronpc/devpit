@@ -157,11 +157,15 @@ const BEFORE_DEVFLOW: [&str; 36] = [
 /// The message bus's tools, after every tool devpit had before them.
 const BUS: [&str; 2] = ["devpit_session_message", "devpit_session_notify_idle"];
 
+/// The routine's one write, listed after everything else devpit had.
+const CLAIM: [&str; 1] = ["devpit_claim_pull_request"];
+
 #[test]
 fn with_devflow_off_the_list_and_the_instructions_are_what_they_were() {
     let off = listed(&Offer::Off);
     assert_eq!(off[..36], BEFORE_DEVFLOW);
-    assert_eq!(off[36..], BUS);
+    assert_eq!(off[36..38], BUS);
+    assert_eq!(off[38..], CLAIM);
     let said = offering(
         r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
         &Offer::Off,
@@ -175,8 +179,9 @@ fn the_setup_and_on_demand_tools_come_after_devpits_own_until_devflow_is_switche
     let setup = listed(&Offer::Setup);
     assert_eq!(setup[..36], BEFORE_DEVFLOW);
     assert_eq!(setup[36..38], BUS);
+    assert_eq!(setup[38..39], CLAIM);
     assert_eq!(
-        setup[38..],
+        setup[39..],
         [
             "devpit_devflow_status",
             "devpit_devflow_setup",

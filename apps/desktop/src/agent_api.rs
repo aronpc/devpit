@@ -220,6 +220,18 @@ fn respond(app: Option<&AppHandle>, asked: &Asked) -> Result<Value, String> {
             .map(|pairing| json!(pairing))
             .map_err(|err| err.message);
     }
+    // A pull request claimed as a card: the one write a routine's turn may
+    // make, and of no project the asker stands in — the repository's own
+    // git origin picks the board, which is what makes the destination safe
+    // to derive rather than ask for. Answered before the method list, as
+    // `status` and `pair` are: the routine's limits classify every listed
+    // route read or write, and this one they name apart.
+    if asked.method == crate::routine_pull_cards::METHOD {
+        let projects = crate::projects::project_list_plain_now()
+            .map_err(said)?
+            .projects;
+        return crate::routine_pull_cards::claim(app, &projects, &asked.params);
+    }
     if !METHODS.contains(&asked.method.as_str()) {
         return Err(format!(
             "devpit does not answer `{}` — `devpit-agent methods` lists what it does",
