@@ -12,12 +12,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use devpit_core::Store;
-use devpit_rpc::{ChannelEvent, Heartbeat, Project, RoutineKind, RpcError};
+use devpit_rpc::{ChannelEvent, Heartbeat, Kept, Project, Routine, RoutineKind, RpcError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
-use crate::schedules::Kept;
 use crate::session_locale::SessionLocale;
 
 /// What the bell files the assistant's notices under.
@@ -114,14 +113,18 @@ pub(crate) fn notices(new: &[&Finding]) -> Vec<(Vec<String>, Option<String>)> {
 }
 
 /// The routines whose time came by `now`, paused ones left: each moved to its
-/// next run, and answered with when it last ran before.
+/// next run, and answered with when it last ran before. A free prompt is not
+/// told as a notice: its run is a turn to its orchestrator, not words here.
 pub(crate) fn due(all: &mut [Kept], now: i64) -> Vec<(RoutineKind, Option<i64>)> {
     all.iter_mut()
         .filter(|kept| !kept.paused && kept.next_at.is_some_and(|at| at <= now))
-        .map(|kept| {
+        .filter_map(|kept| {
+            let Routine::Warning { warning, .. } = &kept.routine else {
+                return None;
+            };
             let before = kept.last_run.replace(now);
-            kept.next_at = Some(crate::schedules::next_run(&kept.routine, now));
-            (kept.routine.kind, before)
+            kept.next_at = Some(crate::routine_schedule::next_run(&kept.routine, now));
+            Some((*warning, before))
         })
         .collect()
 }

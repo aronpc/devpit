@@ -1,22 +1,22 @@
 use std::path::Path;
 
 use devpit_core::Store;
-use devpit_rpc::{Project, RoutineKind, ScheduleKind, ScheduleState, Warning};
+use devpit_rpc::{Project, Routine, RoutineKind, ScheduleKind, ScheduleState};
 use serde_json::json;
 
-use super::{
-    decided, keep_proposals, keep_routines, listed, next_run, paused, proposed, routines, saved,
-};
+use super::{decided, keep_proposals, keep_routines, listed, proposed, routines};
+use crate::routine_schedule::{paused, saved};
 
 /// Friday 2026-11-13, 00:00 UTC.
 const FRIDAY: i64 = 1_794_528_000;
 const HOUR: i64 = 3_600;
 
-fn nine_in_sao_paulo(days: Vec<u32>) -> Warning {
-    Warning {
-        kind: RoutineKind::Morning,
+/// The morning notice on weekdays, as the person set it.
+fn weekdays_at_nine() -> Routine {
+    Routine::Warning {
+        warning: RoutineKind::Morning,
         minute: 9 * 60,
-        days,
+        days: vec![1, 2, 3, 4, 5],
         zone: "America/Sao_Paulo".to_owned(),
         offset_minutes: -180,
     }
@@ -59,52 +59,13 @@ fn store() -> (tempfile::TempDir, Store, Project, Vec<Project>) {
 }
 
 #[test]
-fn a_routine_runs_at_its_time_in_its_zone_on_its_days() {
-    // 09:00 in São Paulo is 12:00 UTC.
-    let every_day = nine_in_sao_paulo(Vec::new());
-    assert_eq!(next_run(&every_day, FRIDAY + 11 * HOUR), FRIDAY + 12 * HOUR);
-    assert_eq!(
-        next_run(&every_day, FRIDAY + 12 * HOUR),
-        FRIDAY + 36 * HOUR,
-        "not twice"
-    );
-    // On weekdays, Friday afternoon's next run is Monday morning.
-    let weekdays = nine_in_sao_paulo(vec![1, 2, 3, 4, 5]);
-    assert_eq!(
-        next_run(&weekdays, FRIDAY + 13 * HOUR),
-        FRIDAY + 3 * 24 * HOUR + 12 * HOUR
-    );
-}
-
-#[test]
-fn a_paused_routine_resumes_at_its_next_time_not_at_the_ones_it_missed() {
-    let mut all = Vec::new();
-    let id = saved(&mut all, None, nine_in_sao_paulo(Vec::new()), FRIDAY).expect("saved");
-    assert_eq!(all[0].next_at, Some(FRIDAY + 12 * HOUR));
-    paused(&mut all, &id, true, FRIDAY).expect("paused");
-    assert!(all[0].paused);
-    paused(&mut all, &id, false, FRIDAY + 3 * 24 * HOUR).expect("resumed");
-    assert!(!all[0].paused);
-    assert_eq!(all[0].next_at, Some(FRIDAY + 3 * 24 * HOUR + 12 * HOUR));
-    let mut wrong = nine_in_sao_paulo(Vec::new());
-    wrong.days = vec![7];
-    assert!(saved(&mut all, None, wrong, FRIDAY).is_err());
-}
-
-#[test]
 fn schedules_list_every_reminder_reached_and_every_routine_with_its_state() {
     let (_dir, store, here, projects) = store();
     let folder = Path::new(&here.root_path);
     let mut all = routines(&store, folder);
     // Set Friday afternoon, after that day's run: next on Monday.
     let afternoon = FRIDAY + 13 * HOUR;
-    let id = saved(
-        &mut all,
-        None,
-        nine_in_sao_paulo(vec![1, 2, 3, 4, 5]),
-        afternoon,
-    )
-    .expect("saved");
+    let id = saved(&mut all, None, weekdays_at_nine(), afternoon).expect("saved");
     paused(&mut all, &id, true, afternoon).expect("paused");
     keep_routines(&store, folder, &all).expect("kept");
 

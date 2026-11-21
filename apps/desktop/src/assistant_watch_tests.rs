@@ -1,8 +1,7 @@
-use devpit_rpc::{LiveSession, PendingPrompt, PromptOption, RoutineKind, Warning};
+use devpit_rpc::{Kept, LiveSession, PendingPrompt, PromptOption, Routine, RoutineKind};
 
 use super::{beats, carried, due, news, notices, stuck, told, Finding};
 use crate::channels::Action;
-use crate::schedules::Kept;
 
 /// Friday 2026-11-13, 12:00 UTC.
 const NOON: i64 = 1_794_571_200;
@@ -38,8 +37,8 @@ fn the_heartbeat_is_silent_when_nothing_needs_attention_and_speaks_once_when_som
 
 #[test]
 fn a_routine_runs_at_its_time_once_and_not_while_paused() {
-    let routine = Warning {
-        kind: RoutineKind::Ci,
+    let routine = Routine::Warning {
+        warning: RoutineKind::Ci,
         minute: 9 * 60,
         days: Vec::new(),
         zone: "America/Sao_Paulo".to_owned(),

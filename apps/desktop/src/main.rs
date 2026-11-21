@@ -276,6 +276,7 @@ mod restoring;
 mod reveal;
 mod roots;
 mod round_state;
+mod routine_schedule;
 mod rubric;
 mod run_from;
 mod run_identity;

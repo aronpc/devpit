@@ -10,12 +10,13 @@ use std::path::Path;
 
 use devpit_core::Store;
 use devpit_rpc::{
-    ErrorCode, Project, ProposedReminder, RoutineKind, RpcError, Schedule, ScheduleKind,
-    ScheduleProposal, ScheduleState, Schedules, Warning,
+    ErrorCode, Kept, Project, ProposedReminder, Routine, RoutineKind, RpcError, Schedule,
+    ScheduleKind, ScheduleProposal, ScheduleState, Schedules, Warning,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
+
+use crate::routine_schedule::{as_routine, carried, invalid, paused, retimed, saved};
 
 /// The window hears this when a routine or a proposal changed.
 pub(crate) const CHANGED: &str = "schedules:changed";
@@ -28,21 +29,6 @@ const PROPOSED: &str = "proposed";
 /// The zone the window last said, for a routine the orchestrator proposes.
 const ZONE: &str = "zone";
 
-/// A routine as its orchestrator's settings keep it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Kept {
-    pub id: String,
-    #[serde(flatten)]
-    pub routine: Warning,
-    #[serde(default)]
-    pub paused: bool,
-    #[serde(default)]
-    pub last_run: Option<i64>,
-    #[serde(default)]
-    pub next_at: Option<i64>,
-}
-
 pub(crate) fn title_of(kind: RoutineKind) -> &'static str {
     match kind {
         RoutineKind::Morning => "Morning summary",
@@ -50,34 +36,6 @@ pub(crate) fn title_of(kind: RoutineKind) -> &'static str {
         RoutineKind::Prs => "Pull requests waiting",
         RoutineKind::Review => "Cards waiting in review",
     }
-}
-
-/// The first moment after `after` that `routine` runs: its minute, on one of
-/// its days, at its offset.
-pub(crate) fn next_run(routine: &Warning, after: i64) -> i64 {
-    let offset = i64::from(routine.offset_minutes) * 60;
-    let day = (after + offset).div_euclid(86_400);
-    (0..=7)
-        .map(|ahead| (day + ahead) * 86_400 + i64::from(routine.minute) * 60 - offset)
-        .find(|&at| {
-            let (weekday, _) = crate::channel_rules::local(at, routine.offset_minutes);
-            at > after && (routine.days.is_empty() || routine.days.contains(&weekday))
-        })
-        .unwrap_or(after + 86_400)
-}
-
-/// Why `routine` cannot be kept, if it cannot.
-fn invalid(routine: &Warning) -> Option<&'static str> {
-    if routine.minute >= 24 * 60 {
-        return Some("a routine runs at a time of the day");
-    }
-    if routine.days.iter().any(|day| *day > 6) {
-        return Some("days go from 0, Sunday, to 6, Saturday");
-    }
-    if routine.offset_minutes.abs() > 14 * 60 {
-        return Some("that is not a time zone");
-    }
-    None
 }
 
 fn read<T: serde::de::DeserializeOwned>(store: &Store, folder: &Path, key: &str) -> Vec<T> {
@@ -142,22 +100,32 @@ pub(crate) fn listed(store: &Store, here: &Project, projects: &[Project], now: i
             title: row.title,
             project_id: Some(row.project_id),
         });
-    let routines = routines(store, folder).into_iter().map(|kept| Schedule {
-        id: kept.id,
-        kind: ScheduleKind::Routine,
-        title: title_of(kept.routine.kind).to_owned(),
-        at: kept.next_at.map(|at| at as f64),
-        project_id: Some(here.id.clone()),
-        project: Some(here.name.clone()),
-        card_number: None,
-        state: if kept.paused {
-            ScheduleState::Paused
-        } else {
-            ScheduleState::Waiting
-        },
-        last_run: kept.last_run.map(|at| at as f64),
-        routine: Some(kept.routine),
-        runs: None,
+    let routines = routines(store, folder).into_iter().map(|kept| {
+        Schedule {
+            id: kept.id,
+            kind: ScheduleKind::Routine,
+            title: match &kept.routine {
+                Routine::Warning { warning, .. } => title_of(*warning).to_owned(),
+                // A prompt's first said line stands for it on the list.
+                Routine::Prompt { prompt, .. } => prompt
+                    .lines()
+                    .find(|line| !line.trim().is_empty())
+                    .unwrap_or("Free prompt")
+                    .to_owned(),
+            },
+            at: kept.next_at.map(|at| at as f64),
+            project_id: Some(here.id.clone()),
+            project: Some(here.name.clone()),
+            card_number: None,
+            state: if kept.paused {
+                ScheduleState::Paused
+            } else {
+                ScheduleState::Waiting
+            },
+            last_run: kept.last_run.map(|at| at as f64),
+            routine: carried(&kept.routine),
+            runs: None,
+        }
     });
     let mut schedules: Vec<Schedule> = routines.chain(reminders).collect();
     schedules.sort_by(|a, b| {
@@ -168,51 +136,6 @@ pub(crate) fn listed(store: &Store, here: &Project, projects: &[Project], now: i
         schedules,
         proposed: proposals(store, folder),
     }
-}
-
-/// A routine kept, new or changed: its next run counted from `now`.
-pub(crate) fn saved(
-    all: &mut Vec<Kept>,
-    id: Option<&str>,
-    routine: Warning,
-    now: i64,
-) -> Result<String, RpcError> {
-    if let Some(why) = invalid(&routine) {
-        return Err(RpcError::new(ErrorCode::Invalid, why));
-    }
-    let next_at = Some(next_run(&routine, now));
-    if let Some(id) = id {
-        let kept = all
-            .iter_mut()
-            .find(|one| one.id == id)
-            .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "no such routine"))?;
-        kept.routine = routine;
-        kept.next_at = next_at;
-        return Ok(id.to_owned());
-    }
-    let id = format!("routine_{}", ulid::Ulid::generate());
-    all.push(Kept {
-        id: id.clone(),
-        routine,
-        paused: false,
-        last_run: None,
-        next_at,
-    });
-    Ok(id)
-}
-
-/// Paused, a routine does not run; resumed, it runs next at its next time
-/// from `now`, not at the ones it missed.
-pub(crate) fn paused(all: &mut [Kept], id: &str, paused: bool, now: i64) -> Result<(), RpcError> {
-    let kept = all
-        .iter_mut()
-        .find(|one| one.id == id)
-        .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "no such routine"))?;
-    kept.paused = paused;
-    if !paused {
-        kept.next_at = Some(next_run(&kept.routine, now));
-    }
-    Ok(())
 }
 
 /// The window's zone, as it said it: kept for what the orchestrator proposes,
@@ -231,13 +154,8 @@ fn seen_zone(
     )?;
     let mut all = routines(store, folder);
     let mut moved = false;
-    for kept in all
-        .iter_mut()
-        .filter(|one| one.routine.zone == zone && one.routine.offset_minutes != offset)
-    {
-        kept.routine.offset_minutes = offset;
-        kept.next_at = Some(next_run(&kept.routine, now));
-        moved = true;
+    for kept in all.iter_mut() {
+        moved |= retimed(kept, zone, offset, now);
     }
     if moved {
         keep_routines(store, folder, &all)?;
@@ -326,7 +244,7 @@ pub async fn schedule_routine_save(
         let (store, here, projects) = opened(&project_id)?;
         let folder = Path::new(&here.root_path);
         let mut all = routines(&store, folder);
-        saved(&mut all, id.as_deref(), routine, now())?;
+        saved(&mut all, id.as_deref(), as_routine(&routine), now())?;
         keep_routines(&store, folder, &all)?;
         told(&app, &project_id);
         Ok(listed(&store, &here, &projects, now()))
@@ -447,7 +365,7 @@ pub(crate) fn decided(
             zone.clone_into(&mut routine.zone);
             routine.offset_minutes = offset;
             let mut all = routines(store, folder);
-            saved(&mut all, None, routine, now)?;
+            saved(&mut all, None, as_routine(&routine), now)?;
             keep_routines(store, folder, &all)?;
         }
         if let Some(reminder) = proposal.reminder {
@@ -557,8 +475,8 @@ pub(crate) fn proposed(
             zone: seen["zone"].as_str().unwrap_or("UTC").to_owned(),
             offset_minutes: seen["offsetMinutes"].as_i64().unwrap_or(0) as i32,
         };
-        if let Some(why) = invalid(&routine) {
-            return Err(why.to_owned());
+        if let Some(why) = invalid(&as_routine(&routine)) {
+            return Err(why);
         }
         return Ok(ScheduleProposal {
             id,
