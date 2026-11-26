@@ -273,23 +273,46 @@ fn claiming_the_same_pull_request_twice_returns_one_card_with_its_url() {
     }
 }
 
-/// What a claim cannot decide alone, it refuses rather than guesses: an
-/// owner that is neither of the two accounts, a repository no project
-/// keeps, one two projects keep, and a board with no column of waiting
-/// work that runs no step.
+/// #5296 — the claim takes any owner whose repository maps to a project:
+/// whose repositories are worth a card is the routine's instruction to
+/// say, not devpit's code. The destination stays derived — the
+/// repository's own project, in the first column of waiting work that
+/// runs no step — and a repository no project keeps is still refused.
 #[test]
-fn a_claim_that_cannot_decide_alone_is_refused_rather_than_guessed() {
-    let outside = refused(json!({
-        "repository": "https://github.com/someone/elsewhere",
-        "number": 1,
-        "url": "https://github.com/someone/elsewhere/pull/1",
-        "title": "Not ours",
+fn a_claim_takes_any_owner_whose_repository_maps_to_a_project() {
+    let seeded = Seeded::new("git@github.com:newfold/wide-5296.git");
+
+    let said = claimed(json!({
+        "repository": "https://github.com/newfold/wide-5296",
+        "number": 3,
+        "url": "https://github.com/newfold/wide-5296/pull/3",
+        "title": "Another owner's pull request",
+    }));
+    assert_eq!(said["claimed"], json!(true), "the claim: {said}");
+    let store = crate::projects::store().expect("store");
+    let cards = store.cards(&seeded.project).expect("cards");
+    assert_eq!(cards.len(), 1, "any owner's pull request is a card");
+    assert_eq!(cards[0].column_id, seeded.column("inbox"));
+
+    // A repository no project keeps is still refused: the destination is
+    // not the caller's to pick, and not devpit's to guess.
+    let none = refused(json!({
+        "repository": "https://github.com/anyone/unmapped-5296",
+        "number": 4,
+        "url": "https://github.com/anyone/unmapped-5296/pull/4",
+        "title": "No board to land on",
     }));
     assert!(
-        outside.contains("only for aronpc's and mqxdev's"),
-        "the owner refusal: {outside}"
+        none.contains("no devpit project has"),
+        "the missing project: {none}"
     );
+}
 
+/// What a claim cannot decide alone, it refuses rather than guesses: a
+/// repository no project keeps, one two projects keep, and a board with
+/// no column of waiting work that runs no step.
+#[test]
+fn a_claim_that_cannot_decide_alone_is_refused_rather_than_guessed() {
     let none = refused(json!({
         "repository": "git@github.com:aronpc/kept-by-no-one-1628.git",
         "number": 2,

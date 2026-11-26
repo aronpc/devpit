@@ -17,13 +17,12 @@ use tauri::{AppHandle, Emitter};
 /// route existed.
 pub(crate) const METHOD: &str = crate::routine_limits::CLAIM_PULL_REQUEST;
 
-/// The owners whose pull requests are claimed: these two accounts, and
-/// nobody else's repositories.
-const OWNERS: [&str; 2] = ["aronpc", "mqxdev"];
-
 /// Claims a pull request as a card. Only `repository`, `number`, `url` and
 /// `title` are read; anything else in `params` is the caller trying to pick
-/// a destination, which is ignored.
+/// a destination, which is ignored. Whose repositories are worth a card is
+/// not devpit's to say — the routine's instruction names whose pull
+/// requests its turn claims, and the claim takes any owner whose
+/// repository maps to a project.
 pub(crate) fn claim(
     app: Option<&AppHandle>,
     projects: &[Project],
@@ -41,12 +40,6 @@ pub(crate) fn claim(
         text(params, "title").ok_or("a card needs a title: pass `title`, the pull request's")?;
 
     let (host, path) = placed(&repository)?;
-    let owner = path.split('/').next().unwrap_or_default();
-    if !OWNERS.contains(&owner) {
-        return Err(format!(
-            "`{repository}` is {owner}'s: pull requests are claimed only for aronpc's and mqxdev's repositories"
-        ));
-    }
     let (project, host) = held(projects, host.as_deref(), &path, &repository)?;
 
     // The first column of waiting work that runs no step: a column that runs

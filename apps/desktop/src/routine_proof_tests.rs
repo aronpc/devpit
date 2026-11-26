@@ -539,18 +539,21 @@ fn the_dependabot_routine_considers_only_open_security_pulls_from_aronpc_and_mqx
         );
     }
 
-    // And the product holds the same line under the instruction: a pull
-    // request of another owner's repository is refused by the claim itself.
-    let refused = claimed(json!({
+    // And the product holds no owner line of its own: the claim takes any
+    // owner whose repository maps to a project — asked for directly, this
+    // pull request is a card. What kept it out of the turn's claims is
+    // the instruction's own words, and nothing else.
+    let taken = claimed(json!({
         "repository": "jholhewres/foreign-1633",
         "number": 9,
         "url": "https://github.com/jholhewres/foreign-1633/pull/9",
         "title": "Not ours",
     }))
-    .expect_err("the instruction's filter is not the last line");
-    assert!(
-        refused.contains("only for aronpc's and mqxdev's"),
-        "the owner refusal: {refused}"
+    .expect("the product reads no owner: the instruction does");
+    assert_eq!(
+        taken["claimed"],
+        json!(true),
+        "any owner whose repository maps, for the product"
     );
 
     landed(
