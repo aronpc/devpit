@@ -17,17 +17,42 @@ fn now() -> i64 {
         .unwrap_or_default()
 }
 
+/// A preference, read on whatever connection or transaction it joins.
+pub(super) fn read_preference(
+    conn: &rusqlite::Connection,
+    key: &str,
+) -> Result<Option<String>, StoreError> {
+    use rusqlite::OptionalExtension;
+    Ok(conn
+        .query_row(
+            "SELECT value FROM preference WHERE key = ?1",
+            [key],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// A preference written, its revision bumped, on whatever connection or
+/// transaction it joins.
+pub(super) fn write_preference(
+    conn: &rusqlite::Connection,
+    key: &str,
+    value: &str,
+) -> Result<(), StoreError> {
+    conn.execute(
+        "INSERT INTO preference (key, value, updated_at) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(key) DO UPDATE SET \
+           value = excluded.value, \
+           updated_at = excluded.updated_at, \
+           revision = preference.revision + 1",
+        rusqlite::params![key, value, now()],
+    )?;
+    Ok(())
+}
+
 impl Store {
     pub fn preference(&self, key: &str) -> Result<Option<String>, StoreError> {
-        use rusqlite::OptionalExtension;
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT value FROM preference WHERE key = ?1",
-                [key],
-                |row| row.get(0),
-            )
-            .optional()?)
+        read_preference(&self.conn, key)
     }
 
     /// Writes a preference, bumping its revision.
@@ -35,15 +60,7 @@ impl Store {
     /// The revision is what a later sync compares; incrementing on write rather
     /// than at sync time means a value changed twice offline still says so.
     pub fn set_preference(&self, key: &str, value: &str) -> Result<(), StoreError> {
-        self.conn.execute(
-            "INSERT INTO preference (key, value, updated_at) VALUES (?1, ?2, ?3) \
-             ON CONFLICT(key) DO UPDATE SET \
-               value = excluded.value, \
-               updated_at = excluded.updated_at, \
-               revision = preference.revision + 1",
-            rusqlite::params![key, value, now()],
-        )?;
-        Ok(())
+        write_preference(&self.conn, key, value)
     }
 
     /// Reads a preference that is a yes/no.

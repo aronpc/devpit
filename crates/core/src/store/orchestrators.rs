@@ -11,6 +11,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::home::ORCHESTRATOR_SETTINGS;
+use crate::store::settings::{read_preference, write_preference};
 use crate::store::{Store, StoreError};
 
 /// The most of a legacy settings file read: it is a line of JSON.
@@ -66,9 +67,33 @@ impl Store {
         name: &str,
         value: Value,
     ) -> Result<(), StoreError> {
-        let mut all = self.orchestrator_settings(folder)?;
-        all[name] = value;
-        self.set_preference(&key_of(folder), &all.to_string())
+        self.set_orchestrator_settings(folder, &[(name, value)])
+    }
+
+    /// Several settings of the orchestrator in `folder`, changed together:
+    /// they all land or none does.
+    ///
+    /// Read, change and write happen in one immediate transaction. The
+    /// settings are a single row, and writers on other connections — a
+    /// heartbeat or a handed routine, outside the desktop's closing lock —
+    /// used to read that row before another's write and commit over it,
+    /// taking whatever the other had just added away.
+    pub fn set_orchestrator_settings(
+        &self,
+        folder: &Path,
+        entries: &[(&str, Value)],
+    ) -> Result<(), StoreError> {
+        let key = key_of(folder);
+        let tx = self.writing()?;
+        let mut all = match read_preference(&tx, &key)? {
+            Some(kept) => object(&kept),
+            None => legacy(folder),
+        };
+        for (name, value) in entries {
+            all[*name] = value.clone();
+        }
+        write_preference(&tx, &key, &all.to_string())?;
+        Ok(tx.commit()?)
     }
 }
 
