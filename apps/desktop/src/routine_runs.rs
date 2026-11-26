@@ -18,9 +18,10 @@
 //! conversation, and only the next execution opens another. `next_at`
 //! moves only once the prompt was delivered;
 //! until then the routine stays due, and every due that comes while one
-//! waits merges into it. The day is the orchestrator's own, in the
-//! window's zone — whatever zone a routine is timed in, switching zones
-//! is not a new day — and it counts every delivered run plus a held slot
+//! waits merges into it. The day is the orchestrator's own, in the zone
+//! the cap kept the first time it counted — whatever zone a routine is
+//! timed in, and wherever the window has since moved, switching zones is
+//! not a new day — and it counts every delivered run plus a held slot
 //! for every execution opened and not yet settled: at
 //! [`MOST_RUNS_A_DAY`] the day is full and nothing more is delivered
 //! until tomorrow — a stop the kept state holds for the screen to read.
@@ -59,22 +60,40 @@ pub(crate) struct Pending {
     /// turn starts, so a devpit that comes back after a fall hands no
     /// second copy of the same prompt — it closes the run instead.
     pub delivered: bool,
-    /// The day this execution's delivery holds a slot of, in the window's
-    /// zone: taken when it opens, given back only by a handoff that never
-    /// left, counted when the turn it delivered settles.
+    /// The day this execution's delivery holds a slot of, in the cap's
+    /// kept zone: taken when it opens, given back only by a handoff that
+    /// never left, counted when the turn it delivered settles.
     pub slot: Option<i64>,
 }
 
-/// The orchestrator's day, in the window's zone: one day for every
-/// routine of the orchestrator, whatever zone each is timed in — the
-/// ceiling is the orchestrator's, and switching zones is not a new day.
+/// The zone the cap's day is counted in, as the window said it the first
+/// time a run counted: kept from then on, so a window that has since said
+/// another zone does not move the cap's day. Named here and nowhere else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct CapZone {
+    /// The zone's own name.
+    pub zone: String,
+    /// The zone's offset from UTC, in minutes, as it was kept.
+    pub offset_minutes: i32,
+}
+
+/// The orchestrator's day, in the zone the cap kept the first time it
+/// counted: one day for every routine of the orchestrator, whatever zone
+/// each is timed in — the ceiling is the orchestrator's, and switching
+/// zones is not a new day.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct Day {
-    /// The day, since the epoch, in the window's zone.
+    /// The day, since the epoch, in the cap's kept zone.
     pub day: i64,
     /// Delivered runs so far that day.
     pub count: u32,
+    /// The zone that day is counted in: the window's as it said it the
+    /// first time a run counted, never the window's now. [`None`] is a
+    /// Runs from before zones were kept, which adopts the window's on
+    /// the first read that counts.
+    pub zone: Option<CapZone>,
 }
 
 /// One routine's run state.
@@ -109,13 +128,24 @@ fn day_in(offset_minutes: i32, at: i64) -> i64 {
     (at + i64::from(offset_minutes) * 60).div_euclid(86_400)
 }
 
-/// The day turns for `runs` in the window's zone: a new day starts the
-/// count over, which is the cap lifting. The zone a routine is timed in
-/// does not turn it — the day is the orchestrator's, not the routine's.
+/// The day turns for `runs` in the zone the cap kept the first time it
+/// counted: a new day starts the count over, which is the cap lifting.
+/// The zone a routine is timed in does not turn it, and neither does the
+/// window's now — the day is the orchestrator's, kept in one zone.
 fn turned(runs: &mut Runs, window: (&str, i32), now: i64) {
-    let day = day_in(window.1, now);
+    // A Runs from before zones were kept adopts the window's, and keeps it.
+    let offset = runs
+        .day
+        .zone
+        .get_or_insert_with(|| CapZone {
+            zone: window.0.to_owned(),
+            offset_minutes: window.1,
+        })
+        .offset_minutes;
+    let day = day_in(offset, now);
     if runs.day.day != day {
-        runs.day = Day { day, count: 0 };
+        runs.day.day = day;
+        runs.day.count = 0;
     }
 }
 
@@ -293,7 +323,14 @@ pub(crate) fn seen(
     window: (&str, i32),
     now: i64,
 ) -> RoutineRuns {
-    let counted = runs.day.day == day_in(window.1, now);
+    // The day is read in the zone the cap kept, with a Runs from before
+    // zones were kept still reading it in the window's.
+    let counted_in = runs
+        .day
+        .zone
+        .as_ref()
+        .map_or(window, |zone| (zone.zone.as_str(), zone.offset_minutes));
+    let counted = runs.day.day == day_in(counted_in.1, now);
     let one = runs.of.get(&kept.id);
     RoutineRuns {
         pending: one.is_some_and(|one| one.pending.is_some()),

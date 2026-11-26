@@ -1,6 +1,6 @@
 //! A routine's durable runs: the one pending execution, whole in the one
 //! write a step holds; the day's ceiling over the orchestrator's summed
-//! runs and held slots, in the window's zone's day; and the failures in
+//! runs and held slots, in the cap's kept zone's day; and the failures in
 //! a row that pause a routine.
 
 use devpit_core::Store;
@@ -17,6 +17,9 @@ const MINUTE: i64 = 60;
 const HOUR: i64 = 3_600;
 /// The window's zone, as the window last said it.
 const ZONE: (&str, i32) = ("America/Sao_Paulo", -180);
+/// Nine hours ahead of the window's zone: at 20:00 UTC the two are a day
+/// apart, São Paulo still in Friday and Tokyo already in Saturday.
+const TOKYO: (&str, i32) = ("Asia/Tokyo", 540);
 
 /// A store and its orchestrator's folder.
 fn state() -> (tempfile::TempDir, Store) {
@@ -298,6 +301,100 @@ fn switching_between_zones_never_resets_the_days_count() {
     // And back to the interval's: still the same day, still counting.
     opened(&mut runs, &interval[0], ZONE, within).expect("a pending");
     succeeded(&mut runs, &mut history, &mut interval[0], ZONE, within);
+    assert_eq!(runs.day.count, 5, "switching back keeps the count");
+}
+
+/// #5295 — the first count keeps the zone it counted in, and the day is
+/// that zone's from then on. A Runs from before zones were kept still
+/// loads, carries none, and adopts the window's on the first read that
+/// counts — and keeps that one from then on too.
+#[test]
+fn the_cap_day_is_the_zone_kept_the_first_time() {
+    let (dir, store) = state();
+    let folder = dir.path();
+    let mut all = every_five();
+    let mut runs = read(&store, folder);
+    let mut history = routine_history::read(&store, folder);
+    let within = FRIDAY + 20 * HOUR;
+
+    // The first count keeps the window's zone as the cap's own.
+    opened(&mut runs, &all[0], ZONE, within).expect("a pending");
+    succeeded(&mut runs, &mut history, &mut all[0], ZONE, within);
+    assert_eq!(
+        runs.day.zone,
+        Some(super::CapZone {
+            zone: ZONE.0.to_owned(),
+            offset_minutes: ZONE.1,
+        }),
+        "the first count keeps the zone it counted in"
+    );
+
+    // A Runs from before zones were kept: it still loads, and has none.
+    let old = serde_json::json!({
+        "day": { "day": runs.day.day, "count": 2 },
+        "of": {},
+    });
+    let mut runs = serde_json::from_value::<super::Runs>(old).expect("the old format still loads");
+    assert_eq!(runs.day.zone, None, "the old format kept no zone");
+
+    // Its first counting read adopts the window's zone and keeps it: the
+    // old format never said which zone counted the day, so the day is the
+    // window's from now — Tokyo's, one ahead of São Paulo's right now.
+    opened(&mut runs, &all[0], TOKYO, within).expect("a pending");
+    assert_eq!(
+        runs.day.zone,
+        Some(super::CapZone {
+            zone: TOKYO.0.to_owned(),
+            offset_minutes: TOKYO.1,
+        }),
+        "the first read after adopts the window's zone"
+    );
+    assert_eq!(runs.day.count, 0, "the day turned to the adopted zone's");
+    succeeded(&mut runs, &mut history, &mut all[0], TOKYO, within);
+    assert_eq!(runs.day.count, 1);
+
+    // And from then on the window's zone is not the day's: back to São
+    // Paulo, the day stays Tokyo's and the count carries on.
+    opened(&mut runs, &all[0], ZONE, within).expect("a pending");
+    succeeded(&mut runs, &mut history, &mut all[0], ZONE, within);
+    assert_eq!(
+        runs.day.count, 2,
+        "the kept zone is the day's, not the window's"
+    );
+}
+
+/// #5294 — the cap's day is counted in one zone, the one kept the first
+/// time a run counted: at the same instant, a window that says São Paulo
+/// and a window that says Tokyo — where the two are already a day apart —
+/// are one day to the cap, and neither starts the count over.
+#[test]
+fn switching_the_window_zone_never_restarts_the_daily_cap() {
+    let (dir, store) = state();
+    let folder = dir.path();
+    let mut all = every_five();
+    let mut runs = read(&store, folder);
+    let mut history = routine_history::read(&store, folder);
+    // 20:00 UTC is Friday 17:00 in São Paulo and Saturday 05:00 in Tokyo.
+    let within = FRIDAY + 20 * HOUR;
+
+    for _ in 0..3 {
+        opened(&mut runs, &all[0], ZONE, within).expect("a pending");
+        succeeded(&mut runs, &mut history, &mut all[0], ZONE, within);
+    }
+    assert_eq!(runs.day.count, 3);
+
+    // The window says Tokyo, at the very same instant: the count carries
+    // on — the cap's zone is the one it kept, not the window's now.
+    opened(&mut runs, &all[0], TOKYO, within).expect("a pending");
+    succeeded(&mut runs, &mut history, &mut all[0], TOKYO, within);
+    assert_eq!(
+        runs.day.count, 4,
+        "a window that moved zones does not start the count over"
+    );
+
+    // And back to São Paulo: still the same day, still counting.
+    opened(&mut runs, &all[0], ZONE, within).expect("a pending");
+    succeeded(&mut runs, &mut history, &mut all[0], ZONE, within);
     assert_eq!(runs.day.count, 5, "switching back keeps the count");
 }
 
