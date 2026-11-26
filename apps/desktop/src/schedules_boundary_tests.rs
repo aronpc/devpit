@@ -1,6 +1,7 @@
 //! The one hand proved: a routine saved, paused or deleted while a turn
 //! settles neither disappears nor drags the list back to what the settle
-//! read, and the routines' key is named nowhere but the boundary.
+//! read, its pending run goes with its deletion, and the kept keys are
+//! named nowhere but their homes and the boundary.
 
 use std::path::{Path, PathBuf};
 
@@ -62,9 +63,7 @@ fn letter_out(store: &Store, folder: &Path) -> (String, i64) {
         .expect("the routine")
         .next_at
         .expect("a next run");
-    let mut runs = crate::routine_runs::read(store, folder);
-    let ones = crate::routine_delivery::letters(store, folder, &all, &mut runs, ZONE, false, due)
-        .expect("read");
+    let ones = crate::routine_delivery::step(store, folder, ZONE, false, due).expect("step");
     assert_eq!(ones.len(), 1, "the due routine's letter, and only it");
     (id, due)
 }
@@ -270,12 +269,35 @@ fn pausing_or_deleting_while_a_turn_settles_never_restores_stale_times() {
     }
 }
 
+/// #5292 — deleting a routine drops the run it held, in the same write:
+/// an orphan run is never a delivery again, but it would hold a slot of
+/// the day for good.
+#[test]
+fn deleting_a_routine_drops_its_pending_run() {
+    let (dir, store, _db) = state();
+    let folder = dir.path();
+    let (id, _due) = letter_out(&store, folder);
+
+    routine_deleted(&store, folder, &id).expect("gone");
+
+    let runs = crate::routine_runs::read(&store, folder);
+    assert!(
+        !runs.of.contains_key(&id),
+        "the deleted routine's pending run goes with it"
+    );
+}
+
 #[test]
 fn every_write_of_the_routines_array_goes_through_one_boundary() {
-    // The routines' key is named by the boundary and nothing else. The
-    // compiler does half the guarding — the write lives behind a private
-    // fn — and this does the other half: no other module spells the key,
-    // so no other module can write the array outside the one hand.
+    // The keys of the routines and what they keep are named by the
+    // boundary and the modules that own them — and by the boundary's one
+    // writer through those names, nothing else. The compiler does half
+    // the guarding — the writes live behind the boundary — and this does
+    // the other half: no other module spells a key, so no other module
+    // can write its array outside the one hand. The kept state's keys are
+    // searched by their path, for `KEPT` is a word other modules have
+    // their own constants for, and the runs' own literal is a word the
+    // whole shell spells — a card's field among others.
     let mut outside = Vec::new();
     let mut files = Vec::new();
     gather(
@@ -295,14 +317,22 @@ fn every_write_of_the_routines_array_goes_through_one_boundary() {
             continue;
         }
         let text = std::fs::read_to_string(&file).unwrap_or_default();
-        let mut names_it = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
-        if text.contains("\"routines\"") || names_it.any(|word| word == "ROUTINES") {
+        let words = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+        let named = words.clone().any(|word| word == "ROUTINES")
+            || text.contains("\"routines\"")
+            || text.contains("routine_runs::KEPT")
+            || text.contains("routine_history::CONVERSATIONS")
+            || (!matches!(
+                name.as_str(),
+                "routine_history.rs" | "routine_history_tests.rs"
+            ) && text.contains("\"conversations\""));
+        if named {
             outside.push(name);
         }
     }
     assert!(
         outside.is_empty(),
-        "the routines' key is named outside the boundary: {outside:?}"
+        "a kept-state key is named outside the boundary and its home: {outside:?}"
     );
 }
 

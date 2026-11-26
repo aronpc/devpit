@@ -189,9 +189,9 @@ fn a_routine_resumed_after_missed_times_delivers_once() {
     let dir = tempfile::tempdir().expect("tmp");
     let store = Store::open(&dir.path().join("state.db")).expect("store");
     let folder = dir.path();
-    let mut all = Vec::new();
-    let id = saved(
-        &mut all,
+    let id = crate::schedules_boundary::routine_saved(
+        &store,
+        folder,
         None,
         prompt(Cadence::Interval { every_minutes: 5 }),
         FRIDAY + 12 * HOUR,
@@ -200,22 +200,21 @@ fn a_routine_resumed_after_missed_times_delivers_once() {
     // Next at 12:05, paused at 12:03, resumed at 12:30: five times came
     // and went under the pause.
     let due = FRIDAY + 12 * HOUR + 5 * MINUTE;
-    paused(&mut all, &id, true, due - 2 * MINUTE).expect("paused");
-    paused(&mut all, &id, false, due + 25 * MINUTE).expect("resumed");
-    let mut runs = crate::routine_runs::read(&store, folder);
-    let ones = crate::routine_delivery::letters(
+    crate::schedules_boundary::routine_paused(&store, folder, &id, true, due - 2 * MINUTE)
+        .expect("paused");
+    crate::schedules_boundary::routine_paused(&store, folder, &id, false, due + 25 * MINUTE)
+        .expect("resumed");
+    let ones = crate::routine_delivery::step(
         &store,
         folder,
-        &all,
-        &mut runs,
         ("America/Sao_Paulo", -180),
         false,
         due + 25 * MINUTE,
     )
-    .expect("read");
+    .expect("step");
     assert_eq!(ones.len(), 1, "the missed times are one delivery");
     assert_eq!(
-        all[0].next_at,
+        crate::schedules_boundary::routines(&store, folder)[0].next_at,
         Some(due),
         "the cadence moves on only once that one is delivered"
     );

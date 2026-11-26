@@ -1,11 +1,11 @@
 //! The history: one conversation per delivered execution — a retried
 //! handoff adds none, an error delivers all the same — oldest first, and
-//! what is kept reads back.
+//! what the one write keeps reads back.
 
 use devpit_core::Store;
 use devpit_rpc::{Cadence, Kept, Routine};
 
-use super::{keep, of, read};
+use super::{of, read};
 use crate::routine_runs;
 use crate::routine_schedule::saved;
 
@@ -50,9 +50,7 @@ fn each_delivered_execution_links_one_new_conversation_to_the_routine_history() 
 
     // A handoff that failed twice delivers on the retry: the execution's
     // one conversation, and no other.
-    let first = routine_runs::opened(&store, folder, &mut runs, &all[0], ZONE, due)
-        .expect("opened")
-        .expect("a pending");
+    let first = routine_runs::opened(&mut runs, &all[0], ZONE, due).expect("a pending");
     routine_runs::unhanded(&mut runs, &mut all[0]);
     routine_runs::unhanded(&mut runs, &mut all[0]);
     routine_runs::succeeded(&mut runs, &mut history, &mut all[0], ZONE, due + MINUTE);
@@ -60,9 +58,8 @@ fn each_delivered_execution_links_one_new_conversation_to_the_routine_history() 
 
     // The next execution opens another conversation — an error delivers
     // too, and links the same one conversation.
-    let second = routine_runs::opened(&store, folder, &mut runs, &all[0], ZONE, due + 5 * MINUTE)
-        .expect("opened")
-        .expect("a pending");
+    let second =
+        routine_runs::opened(&mut runs, &all[0], ZONE, due + 5 * MINUTE).expect("a pending");
     assert_ne!(second.conversation, first.conversation);
     routine_runs::errored(&mut runs, &mut history, &mut all[0], ZONE, due + 6 * MINUTE);
     assert_eq!(
@@ -75,8 +72,13 @@ fn each_delivered_execution_links_one_new_conversation_to_the_routine_history() 
     all.append(&mut every_five());
     assert!(of(&history, &all[1].id).is_empty());
 
-    // And they last: what is kept reads back.
-    keep(&store, folder, &history).expect("kept");
+    // And they last: what the one write keeps reads back.
+    let kept = history;
+    crate::schedules_boundary::rework_kept(&store, folder, |_all, _runs, history| {
+        *history = kept;
+        Ok(())
+    })
+    .expect("kept");
     assert_eq!(
         of(&read(&store, folder), &id),
         vec![first.conversation, second.conversation]

@@ -6,10 +6,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use devpit_core::Store;
-use devpit_rpc::RpcError;
-use serde_json::json;
 
 /// Where a routine's conversations are kept, among its orchestrator's settings.
+/// Named here and nowhere else but the boundary, which is the one writer.
 pub(crate) const CONVERSATIONS: &str = "conversations";
 
 /// Every routine's conversations, oldest first, by routine id.
@@ -33,11 +32,6 @@ pub(crate) fn read(store: &Store, folder: &Path) -> All {
         .ok()
         .and_then(|all| serde_json::from_value(all[CONVERSATIONS].clone()).ok())
         .unwrap_or_default()
-}
-
-/// Writes every routine's conversations back, whole.
-pub(crate) fn keep(store: &Store, folder: &Path, all: &All) -> Result<(), RpcError> {
-    Ok(store.set_orchestrator_setting(folder, CONVERSATIONS, json!(all))?)
 }
 
 #[cfg(test)]

@@ -32,20 +32,22 @@ pub(crate) struct Delivery {
     pub pending: Pending,
 }
 
-/// Every due free prompt of one orchestrator, each with its one durable
-/// pending opened first. A paused devpit delivers nothing and moves no due
-/// time; a paused routine holds its own.
-pub(crate) fn letters(
-    store: &Store,
-    folder: &Path,
+/// Every due free prompt of one orchestrator, each with its one execution
+/// opened in `runs` first. A paused devpit delivers nothing and moves no
+/// due time; a paused routine holds its own. The state arrives already
+/// under the one hand, from the step that read it once: what this decides
+/// from is what the hand read, and a routine paused or deleted while the
+/// step runs is before it or after it, never between its look and its
+/// letters. This writes nothing; the step writes it whole.
+fn letters(
     all: &[Kept],
     runs: &mut Runs,
     window: (&str, i32),
     devpit_paused: bool,
     now: i64,
-) -> Result<Vec<Delivery>, RpcError> {
+) -> Vec<Delivery> {
     if devpit_paused {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     let mut out = Vec::new();
     for kept in all {
@@ -67,8 +69,7 @@ pub(crate) fn letters(
             continue;
         }
         // None is the day's ceiling: nothing more until the zone's tomorrow.
-        let Some(pending) = crate::routine_runs::opened(store, folder, runs, kept, window, now)?
-        else {
+        let Some(pending) = crate::routine_runs::opened(runs, kept, window, now) else {
             continue;
         };
         out.push(Delivery {
@@ -77,7 +78,7 @@ pub(crate) fn letters(
             pending,
         });
     }
-    Ok(out)
+    out
 }
 
 /// The letter `one` of `project` becomes for the bus.
@@ -91,9 +92,28 @@ pub(crate) fn letter(project: &str, one: &Delivery) -> RoutineLetter {
     }
 }
 
-/// The clock's step for one orchestrator: runs whose letter went out and
-/// whose end was never heard are closed first, then every due free prompt
-/// is handed to the session bus, each as its execution's own turn.
+/// The clock's step for one orchestrator, whole: runs whose letter went
+/// out and whose end was never heard are closed first, then every due
+/// free prompt is opened for its letter — one read under one hand, one
+/// settle, one write, so a routine the person saves, pauses or deletes
+/// while this step runs lands before it or after it, never between its
+/// look and its letters. Answers the letters, for the bus.
+pub(crate) fn step(
+    store: &Store,
+    folder: &Path,
+    window: (&str, i32),
+    devpit_paused: bool,
+    now: i64,
+) -> Result<Vec<Delivery>, RpcError> {
+    crate::schedules_boundary::rework_kept(store, folder, |all, runs, history| {
+        routine_handoff::close_unheard(all, runs, history, window, devpit_paused, now);
+        Ok(letters(all, runs, window, devpit_paused, now))
+    })
+    .map(|(ones, _)| ones)
+}
+
+/// The clock, handed to the session bus: every due free prompt of one
+/// orchestrator, each as its execution's own turn.
 pub(crate) fn clock(
     app: &AppHandle,
     store: &Store,
@@ -103,11 +123,8 @@ pub(crate) fn clock(
     now: i64,
 ) {
     let paused = crate::pausing::paused();
-    let all = routine_handoff::unheard(store, folder, window, now, paused);
-    let ones = {
-        let _one = crate::schedules_boundary::closing();
-        let mut runs = crate::routine_runs::read(store, folder);
-        letters(store, folder, &all, &mut runs, window, paused, now).unwrap_or_default()
+    let Ok(ones) = step(store, folder, window, paused, now) else {
+        return;
     };
     for one in ones {
         deliver(app, folder, project, window, &one);
@@ -213,8 +230,9 @@ fn settled_of(
 /// errored or answered — or nothing, for a letter that never arrived, whose
 /// pending stays for the retry and whose failure counts. A routine gone
 /// while its turn ran closes with it. Everything it settled is kept whole
-/// on disk, through the one hand, so a routine saved, paused or gone while
-/// the turn ran is not written over by the settle.
+/// on disk, through the one hand and in one write — the run, the history
+/// and the next time land together or not at all — so a routine saved,
+/// paused or gone while the turn ran is not written over by the settle.
 pub(crate) fn landed(
     store: &Store,
     folder: &Path,
@@ -223,25 +241,19 @@ pub(crate) fn landed(
     came: Option<&TurnEnd>,
     now: i64,
 ) -> Result<(), RpcError> {
-    crate::schedules_boundary::rework(store, folder, |all| {
-        let mut runs = crate::routine_runs::read(store, folder);
-        let mut history = crate::routine_history::read(store, folder);
+    crate::schedules_boundary::rework_kept(store, folder, |all, runs, history| {
         match all.iter_mut().find(|kept| kept.id == id) {
             Some(kept) => match came {
                 Some(end) if end.is_error => {
-                    crate::routine_runs::errored(&mut runs, &mut history, kept, window, now)
+                    crate::routine_runs::errored(runs, history, kept, window, now)
                 }
-                Some(_) => {
-                    crate::routine_runs::succeeded(&mut runs, &mut history, kept, window, now)
-                }
-                None => crate::routine_runs::unhanded(&mut runs, kept),
+                Some(_) => crate::routine_runs::succeeded(runs, history, kept, window, now),
+                None => crate::routine_runs::unhanded(runs, kept),
             },
             None => {
                 runs.of.remove(id);
             }
         }
-        crate::routine_history::keep(store, folder, &history)?;
-        crate::routine_runs::keep(store, folder, &runs)?;
         Ok(())
     })
     .map(|_| ())

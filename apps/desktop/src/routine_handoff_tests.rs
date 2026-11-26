@@ -1,13 +1,14 @@
 //! The handoff of a routine's letter, remembered on disk: a devpit that
 //! falls over between the handoff and the turn's end never sends the same
-//! prompt twice, and the run whose end was never heard counts once
-//! against the day and not as a failure.
+//! prompt twice, the run whose end was never heard counts once against
+//! the day and not as a failure, and a run whose routine is gone is
+//! dropped rather than left holding a slot.
 
 use devpit_core::Store;
 use devpit_rpc::{Cadence, Kept, Routine};
 
-use super::{marked, unheard, unmarked};
-use crate::routine_delivery::{landed, letters};
+use super::{marked, unmarked};
+use crate::routine_delivery::{landed, step};
 use crate::routine_runs;
 use crate::routine_schedule::saved;
 use crate::session_bus::Bus;
@@ -66,8 +67,7 @@ fn a_delivered_attempt_is_not_sent_again_after_a_restart() {
     let due = all[0].next_at.expect("a next run");
 
     // The tick before the fall: one letter, its execution opened.
-    let mut runs = routine_runs::read(&store, folder);
-    let ones = letters(&store, folder, &all, &mut runs, ZONE, false, due).expect("read");
+    let ones = step(&store, folder, ZONE, false, due).expect("step");
     assert_eq!(ones.len(), 1);
     let attempt = ones[0].pending.attempt.clone();
 
@@ -85,15 +85,19 @@ fn a_delivered_attempt_is_not_sent_again_after_a_restart() {
     );
     bus.unclaim(&attempt);
 
-    // The next tick: the same attempt is not handed again.
-    let mut runs = routine_runs::read(&store, folder);
-    let ones = letters(&store, folder, &all, &mut runs, ZONE, false, due + MINUTE).expect("read");
-    assert!(ones.is_empty(), "the delivered attempt is not handed again");
-
-    // The clock's first step after the fall closes the unheard run, and
-    // the routine moves on to its next time.
-    let all = unheard(&store, folder, ZONE, due + MINUTE, false);
-    assert_eq!(all[0].next_at, Some(due + 6 * MINUTE), "the run moves on");
+    // The next tick: the same attempt is not handed again — the step's
+    // closing half finds it delivered and closes the run, and its letters
+    // half opens nothing of it.
+    let ones = step(&store, folder, ZONE, false, due + MINUTE).expect("step");
+    assert!(
+        ones.iter().all(|one| one.routine != id),
+        "the delivered attempt is not handed again"
+    );
+    assert_eq!(
+        crate::schedules_boundary::routines(&store, folder)[0].next_at,
+        Some(due + 6 * MINUTE),
+        "the run moves on"
+    );
     let after = routine_runs::read(&store, folder);
     assert!(
         after.of[&id].pending.is_none(),
@@ -101,17 +105,7 @@ fn a_delivered_attempt_is_not_sent_again_after_a_restart() {
     );
 
     // The routine's next delivery is a fresh execution, not the same turn.
-    let mut runs = routine_runs::read(&store, folder);
-    let ones = letters(
-        &store,
-        folder,
-        &all,
-        &mut runs,
-        ZONE,
-        false,
-        due + 6 * MINUTE,
-    )
-    .expect("read");
+    let ones = step(&store, folder, ZONE, false, due + 6 * MINUTE).expect("step");
     assert_eq!(ones.len(), 1);
     assert_ne!(ones[0].pending.attempt, attempt, "a fresh execution");
 }
@@ -129,8 +123,7 @@ fn an_attempt_with_an_unknown_end_counts_once_against_the_day_and_not_as_a_failu
     let due = all[0].next_at.expect("a next run");
 
     // One letter that never left: the failure counts, the same turn waits.
-    let mut runs = routine_runs::read(&store, folder);
-    let ones = letters(&store, folder, &all, &mut runs, ZONE, false, due).expect("read");
+    let ones = step(&store, folder, ZONE, false, due).expect("step");
     let attempt = ones[0].pending.attempt.clone();
     landed(&store, folder, ZONE, &id, None, due + MINUTE).expect("landed");
     let after = routine_runs::read(&store, folder);
@@ -141,17 +134,7 @@ fn an_attempt_with_an_unknown_end_counts_once_against_the_day_and_not_as_a_failu
 
     // The retry leaves — marked on disk before its turn — and devpit falls
     // over before the turn's end is heard: the end is unknown.
-    let mut runs = routine_runs::read(&store, folder);
-    let ones = letters(
-        &store,
-        folder,
-        &all,
-        &mut runs,
-        ZONE,
-        false,
-        due + 2 * MINUTE,
-    )
-    .expect("read");
+    let ones = step(&store, folder, ZONE, false, due + 2 * MINUTE).expect("step");
     assert_eq!(
         ones[0].pending.attempt, attempt,
         "the retry is the same turn"
@@ -161,7 +144,7 @@ fn an_attempt_with_an_unknown_end_counts_once_against_the_day_and_not_as_a_failu
     // The first tick after the fall closes it: the day counts one
     // delivered run, the streak of failures stays as it stood, and the
     // conversation the turn ran in is history.
-    unheard(&store, folder, ZONE, due + 3 * MINUTE, false);
+    step(&store, folder, ZONE, false, due + 3 * MINUTE).expect("step");
     let after = routine_runs::read(&store, folder);
     assert_eq!(after.day.count, 1, "the unknown end counts against the day");
     assert_eq!(after.of[&id].failures, 1, "an end unheard is no failure");
@@ -174,15 +157,15 @@ fn an_attempt_with_an_unknown_end_counts_once_against_the_day_and_not_as_a_failu
     );
 
     // And once only: the tick after that changes nothing.
-    unheard(&store, folder, ZONE, due + 4 * MINUTE, false);
+    step(&store, folder, ZONE, false, due + 4 * MINUTE).expect("step");
     let after = routine_runs::read(&store, folder);
     assert_eq!(after.day.count, 1, "no second count of one run");
     assert_eq!(after.of[&id].failures, 1, "no failure made of it either");
 }
 
 /// A letter the chat refused — its conversation had a turn of its own —
-/// gives the mark back and waits: nothing counts, and the next clock
-/// hands the same attempt again, as it did before the mark existed.
+/// gives the mark back and waits: nothing counts, and the next clock hands
+/// the same attempt again, as it did before the mark existed.
 #[test]
 fn a_letter_the_chat_refused_keeps_the_same_turn_for_the_retry() {
     let (dir, store) = state();
@@ -193,8 +176,7 @@ fn a_letter_the_chat_refused_keeps_the_same_turn_for_the_retry() {
 
     // The handoff, then the chat's answer: another turn was already
     // running in that conversation, and this letter never began.
-    let mut runs = routine_runs::read(&store, folder);
-    let ones = letters(&store, folder, &all, &mut runs, ZONE, false, due).expect("read");
+    let ones = step(&store, folder, ZONE, false, due).expect("step");
     let attempt = ones[0].pending.attempt.clone();
     marked(&store, folder, &id, &attempt).expect("marked");
     unmarked(&store, folder, &id, &attempt).expect("unmarked");
@@ -204,11 +186,51 @@ fn a_letter_the_chat_refused_keeps_the_same_turn_for_the_retry() {
     let after = routine_runs::read(&store, folder);
     assert_eq!(after.day.count, 0, "a refused letter counts nothing");
     assert_eq!(after.of[&id].failures, 0);
-    let mut runs = routine_runs::read(&store, folder);
-    let ones = letters(&store, folder, &all, &mut runs, ZONE, false, due + MINUTE).expect("read");
+    let ones = step(&store, folder, ZONE, false, due + MINUTE).expect("step");
     assert_eq!(ones.len(), 1);
     assert_eq!(
         ones[0].pending.attempt, attempt,
         "the refused letter's retry is the same turn"
+    );
+}
+
+/// A run whose routine is gone — deleted while it waited, by a devpit
+/// older than the one that drops the run with the deletion — is never a
+/// delivery again: the clock's step discards it rather than leaving it
+/// holding a slot of the day.
+#[test]
+fn a_run_whose_routine_is_gone_is_dropped_rather_than_left_holding_a_slot() {
+    let (dir, store) = state();
+    let folder = dir.path();
+    let _all = on_disk(&store, folder);
+
+    // The orphan: a run for a routine no list holds.
+    let mut runs = routine_runs::read(&store, folder);
+    runs.of.insert(
+        "a-routine-no-list-holds".to_owned(),
+        routine_runs::Run {
+            pending: Some(routine_runs::Pending {
+                due_at: FRIDAY,
+                conversation: "conv".to_owned(),
+                attempt: "attempt".to_owned(),
+                delivered: false,
+                slot: Some(FRIDAY),
+            }),
+            failures: 0,
+        },
+    );
+    let orphan = runs;
+    crate::schedules_boundary::rework_kept(&store, folder, |_all, runs, _history| {
+        *runs = orphan;
+        Ok(())
+    })
+    .expect("kept");
+
+    step(&store, folder, ZONE, false, FRIDAY).expect("step");
+
+    let after = routine_runs::read(&store, folder);
+    assert!(
+        !after.of.contains_key("a-routine-no-list-holds"),
+        "a run without its routine is dropped, not kept"
     );
 }

@@ -11,6 +11,8 @@ use devpit_core::Store;
 use devpit_rpc::{Ask, Conversation, ErrorCode, Kept, RpcError, TurnEnd, TurnFrom};
 
 use super::{bus, APP};
+use crate::routine_history::All;
+use crate::routine_runs::Runs;
 
 /// A routine's letter: not a `Letter`, never queued and never joined to
 /// another — it goes straight to the conversation its execution opened, so
@@ -153,11 +155,11 @@ pub(crate) fn unmarked(
     mark(store, folder, id, attempt, false)
 }
 
-/// The attempt's delivered mark, set as `out` says, under the one hand so
-/// no settle or clock step reads between its read and its write.
+/// The attempt's delivered mark, set as `out` says, in the one write the
+/// boundary holds for the whole step, under the one hand — so no settle
+/// or clock step reads between its read and its write.
 fn mark(store: &Store, folder: &Path, id: &str, attempt: &str, out: bool) -> Result<(), RpcError> {
-    crate::schedules_boundary::rework(store, folder, |_all| {
-        let mut runs = crate::routine_runs::read(store, folder);
+    crate::schedules_boundary::rework_kept(store, folder, |_all, runs, _history| {
         if let Some(pending) = runs
             .of
             .get_mut(id)
@@ -166,7 +168,6 @@ fn mark(store: &Store, folder: &Path, id: &str, attempt: &str, out: bool) -> Res
         {
             pending.delivered = out;
         }
-        crate::routine_runs::keep(store, folder, &runs)?;
         Ok(())
     })
     .map(|_| ())
@@ -178,42 +179,40 @@ fn mark(store: &Store, folder: &Path, id: &str, attempt: &str, out: bool) -> Res
 /// failures stays as it stands, and the routine moves on to its next
 /// time. A delivery this devpit still holds is alive — its end is on its
 /// way — and is left alone; a pause of devpit's holds the closing as it
-/// holds the letters. Answers the list as it left it, for the clock's
-/// next step.
-pub(crate) fn unheard(
-    store: &Store,
-    folder: &Path,
+/// holds the letters. The state arrives already under the one hand: this
+/// is the clock's own step within it, and it takes no hand of its own.
+pub(crate) fn close_unheard(
+    all: &mut [Kept],
+    runs: &mut Runs,
+    history: &mut All,
     window: (&str, i32),
-    now: i64,
     devpit_paused: bool,
-) -> Vec<Kept> {
-    crate::schedules_boundary::rework(store, folder, |all| {
-        if devpit_paused {
-            return Ok(());
+    now: i64,
+) {
+    if devpit_paused {
+        return;
+    }
+    // A run whose routine is gone — deleted while it waited, by a devpit
+    // older than the one that drops the run with the deletion — is never a
+    // delivery again: discarded here, or it holds a slot of the day for
+    // good.
+    runs.of
+        .retain(|id, _| all.iter().any(|kept| kept.id == *id));
+    for kept in all.iter_mut() {
+        let Some(pending) = runs
+            .of
+            .get(&kept.id)
+            .and_then(|one| one.pending.clone())
+            .filter(|pending| pending.delivered)
+        else {
+            continue;
+        };
+        if !bus().claim(&pending.attempt) {
+            continue;
         }
-        let mut runs = crate::routine_runs::read(store, folder);
-        let mut history = crate::routine_history::read(store, folder);
-        for kept in all.iter_mut() {
-            let Some(pending) = runs
-                .of
-                .get(&kept.id)
-                .and_then(|one| one.pending.clone())
-                .filter(|pending| pending.delivered)
-            else {
-                continue;
-            };
-            if !bus().claim(&pending.attempt) {
-                continue;
-            }
-            bus().unclaim(&pending.attempt);
-            crate::routine_runs::unknown(&mut runs, &mut history, kept, window, now);
-        }
-        crate::routine_history::keep(store, folder, &history)?;
-        crate::routine_runs::keep(store, folder, &runs)?;
-        Ok(())
-    })
-    .map(|(_, all)| all)
-    .unwrap_or_else(|_| crate::schedules_boundary::routines(store, folder))
+        bus().unclaim(&pending.attempt);
+        crate::routine_runs::unknown(runs, history, kept, window, now);
+    }
 }
 
 #[cfg(test)]

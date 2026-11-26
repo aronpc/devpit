@@ -10,8 +10,10 @@ use std::sync::{Mutex, MutexGuard};
 
 use devpit_core::Store;
 use devpit_rpc::{Kept, Routine, RpcError};
-use serde_json::json;
+use serde_json::{json, Value};
 
+use crate::routine_history::All;
+use crate::routine_runs::Runs;
 use crate::routine_schedule::{paused, saved};
 
 /// Where the routines are kept, among an orchestrator's settings. Named
@@ -89,13 +91,52 @@ pub(crate) fn routine_paused(
     rework(store, folder, |all| paused(all, id, pause, now)).map(|_| ())
 }
 
-/// A routine gone: the one path every deletion takes.
+/// A routine gone: the one path every deletion takes. The run it held
+/// goes with it, in the same write — an orphan run is never a delivery
+/// again, and it would hold a slot of the day for good.
 pub(crate) fn routine_deleted(store: &Store, folder: &Path, id: &str) -> Result<(), RpcError> {
-    rework(store, folder, |all| {
+    rework_kept(store, folder, |all, runs, _history| {
         all.retain(|one| one.id != id);
+        runs.of.remove(id);
         Ok(())
     })
     .map(|_| ())
+}
+
+/// Every step that settles the routines and what they keep — the runs,
+/// the history — goes through here: the three are read under the one
+/// hand together, `how` settles them as one step, and everything it
+/// changed lands in one write, so a fall between writes cannot leave
+/// half a step behind — a run closed while its routine is still due, the
+/// delivery that repeats after the restart. A `how` that changes nothing
+/// writes nothing. Nothing `how` calls may take the hand again — no
+/// rewrite, no settle, no clock step — or the two wait on each other
+/// forever. Answers what `how` answered, with the list as it left it.
+pub(crate) fn rework_kept<T>(
+    store: &Store,
+    folder: &Path,
+    how: impl FnOnce(&mut Vec<Kept>, &mut Runs, &mut All) -> Result<T, RpcError>,
+) -> Result<(T, Vec<Kept>), RpcError> {
+    let _one = closing();
+    let mut all = routines(store, folder);
+    let mut runs = crate::routine_runs::read(store, folder);
+    let mut history = crate::routine_history::read(store, folder);
+    let (before, runs_before, history_before) = (all.clone(), runs.clone(), history.clone());
+    let done = how(&mut all, &mut runs, &mut history)?;
+    let mut written: Vec<(&str, Value)> = Vec::new();
+    if all != before {
+        written.push((ROUTINES, json!(all)));
+    }
+    if runs != runs_before {
+        written.push((crate::routine_runs::KEPT, json!(runs)));
+    }
+    if history != history_before {
+        written.push((crate::routine_history::CONVERSATIONS, json!(history)));
+    }
+    if !written.is_empty() {
+        store.set_orchestrator_settings(folder, &written)?;
+    }
+    Ok((done, all))
 }
 
 #[cfg(test)]

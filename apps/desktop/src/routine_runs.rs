@@ -31,14 +31,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use devpit_core::Store;
-use devpit_rpc::{Kept, RoutineRuns, RpcError, MOST_RUNS_A_DAY};
+use devpit_rpc::{Kept, RoutineRuns, MOST_RUNS_A_DAY};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 use crate::routine_history::All;
 
-/// Where the run state is kept, among an orchestrator's settings.
-const KEPT: &str = "runs";
+/// Where the run state is kept, among an orchestrator's settings. Named
+/// here and nowhere else but the boundary, which is the one writer.
+pub(crate) const KEPT: &str = "runs";
 
 /// The failed runs in a row a routine forgives; past them it pauses.
 pub(crate) const MOST_FAILED_RUNS: u32 = 3;
@@ -104,10 +104,6 @@ pub(crate) fn read(store: &Store, folder: &Path) -> Runs {
         .unwrap_or_default()
 }
 
-pub(crate) fn keep(store: &Store, folder: &Path, runs: &Runs) -> Result<(), RpcError> {
-    Ok(store.set_orchestrator_setting(folder, KEPT, json!(runs))?)
-}
-
 /// The day `at` is in a zone `offset_minutes` from UTC.
 fn day_in(offset_minutes: i32, at: i64) -> i64 {
     (at + i64::from(offset_minutes) * 60).div_euclid(86_400)
@@ -123,24 +119,23 @@ fn turned(runs: &mut Runs, window: (&str, i32), now: i64) {
     }
 }
 
-/// One routine's time came: its one durable pending — the conversation
-/// and attempt a retry reuses, with every due that came while it waited
-/// merged into it. The pending is on disk before this returns, ahead of
-/// any handoff, holding one of the day's slots: the day's delivered runs
-/// and held slots together stay under [`MOST_RUNS_A_DAY`], so two
-/// routines due in one tick cannot both take the last. None when the
-/// routine is paused or the day is full: nothing more is delivered until
-/// tomorrow, and what was kept says so.
+/// One routine's time came: its one execution opens in `runs` — the
+/// conversation and attempt a retry reuses, with every due that came
+/// while one waited merged into it — holding one of the day's slots: the
+/// day's delivered runs and held slots together stay under
+/// [`MOST_RUNS_A_DAY`], so two routines due in one tick cannot both take
+/// the last. None when the routine is paused or the day is full: nothing
+/// more is delivered until tomorrow, and what was kept says so. The step
+/// that calls writes it whole with the rest of its changes, before any
+/// handoff — only the next execution opens another.
 pub(crate) fn opened(
-    store: &Store,
-    folder: &Path,
     runs: &mut Runs,
     kept: &Kept,
     window: (&str, i32),
     now: i64,
-) -> Result<Option<Pending>, RpcError> {
+) -> Option<Pending> {
     if kept.paused {
-        return Ok(None);
+        return None;
     }
     turned(runs, window, now);
     let day = runs.day.day;
@@ -161,7 +156,7 @@ pub(crate) fn opened(
         .is_some_and(|p| p.slot == Some(day));
     if !holds && runs.day.count + held >= MOST_RUNS_A_DAY {
         // Kept as it stands: the screen reads the stop off what is on disk.
-        return Ok(None);
+        return None;
     }
     let one = runs.of.entry(kept.id.clone()).or_default();
     // A pending already there is the one execution: it keeps the earliest
@@ -177,8 +172,7 @@ pub(crate) fn opened(
     });
     pending.slot = Some(day);
     one.pending = Some(pending.clone());
-    keep(store, folder, runs)?;
-    Ok(Some(pending))
+    Some(pending)
 }
 
 /// The handoff failed on the way: the pending stays as it is — the same
