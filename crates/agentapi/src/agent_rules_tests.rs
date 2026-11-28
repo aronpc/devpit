@@ -57,6 +57,7 @@ fn described(language: &str, tool: &str) -> String {
         orchestrator: Some(true),
         decisions: Some(true),
         assistant: Some(true),
+        routine: false,
     };
     crate::mcp::tools_said(&Offer::Off, &seat, language)
         .into_iter()
@@ -128,6 +129,7 @@ fn listed(language: &str) -> Vec<serde_json::Value> {
         orchestrator: Some(true),
         decisions: Some(true),
         assistant: Some(true),
+        routine: false,
     };
     crate::mcp::tools_said(&Offer::Off, &seat, language)
 }
