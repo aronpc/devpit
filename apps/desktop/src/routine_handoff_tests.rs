@@ -5,9 +5,11 @@
 //! dropped rather than left holding a slot.
 
 use devpit_core::Store;
-use devpit_rpc::{Cadence, Kept, Routine, TurnEnd};
+use std::cell::Cell;
 
-use super::{marked, unmarked};
+use devpit_rpc::{Ask, Cadence, Kept, Routine, TurnEnd};
+
+use super::{deliver_in_order, marked, unmarked, RoutineDeliveryResult};
 use crate::routine_delivery::{landed, step};
 use crate::routine_runs;
 use crate::routine_schedule::saved;
@@ -301,4 +303,92 @@ fn a_routine_paused_or_deleted_between_the_step_and_the_handoff_is_not_handed() 
         marked(&store, folder, &other, &second).is_ok(),
         "the pending's own attempt still is"
     );
+}
+
+/// A turn that would run if the letter were handed: the delivery's order
+/// needs one to carry, not one that runs.
+fn a_turn() -> Ask {
+    Ask {
+        project_id: "a-project".to_owned(),
+        conversation_id: "a-conversation".to_owned(),
+        profile_id: "a-profile".to_owned(),
+        model: None,
+        prompt: "Read the CI of every open pull request.".to_owned(),
+        cwd: "/".to_owned(),
+        budget_usd: None,
+        permission: None,
+        effort: None,
+        from: None,
+    }
+}
+
+/// The mark refusing is only half of what the person stopped: the refusal
+/// has to reach no send. The delivery's real order — claim, turn, mark,
+/// send — runs here with the real `marked` as the hand and a send that
+/// records whether the turn ever left, so a routine paused or deleted in
+/// the gap refuses, sends nothing, and counts no failure: `Failed` is the
+/// caller's "never left", and that one counts.
+#[test]
+fn a_refused_handoff_never_sends_the_turn_nor_counts_a_failure() {
+    let (dir, store) = state();
+    let folder = dir.path();
+    let all = on_disk(&store, folder);
+    let id = all[0].id.clone();
+    let due = all[0].next_at.expect("a next run");
+
+    // The step hands one letter; the person pauses the routine before the
+    // handoff takes it.
+    let ones = step(&store, folder, ZONE, false, due).expect("step");
+    let attempt = ones[0].pending.attempt.clone();
+    crate::schedules_boundary::routine_paused(&store, folder, &id, true, due).expect("paused");
+
+    let sent = Cell::new(false);
+    let came = deliver_in_order(
+        &attempt,
+        a_turn_ok,
+        || marked(&store, folder, &id, &attempt).map_err(|err| err.message),
+        |_| sent.set(true),
+    );
+    assert_eq!(
+        came,
+        RoutineDeliveryResult::Refused,
+        "a routine paused between the step and the handoff is refused"
+    );
+    assert!(!sent.get(), "no turn of a routine the person paused");
+    let after = routine_runs::read(&store, folder);
+    assert_eq!(
+        after.of[&id].failures, 0,
+        "a refused handoff counts no failure"
+    );
+    assert!(
+        !after.of[&id]
+            .pending
+            .as_ref()
+            .expect("the execution waits")
+            .delivered,
+        "a refused handoff marks nothing out"
+    );
+
+    // Deleted in the gap: the same refusal, the same silence.
+    crate::schedules_boundary::routine_paused(&store, folder, &id, false, due + MINUTE)
+        .expect("resumed");
+    crate::schedules_boundary::routine_deleted(&store, folder, &id).expect("deleted");
+    let sent = Cell::new(false);
+    let came = deliver_in_order(
+        &attempt,
+        a_turn_ok,
+        || marked(&store, folder, &id, &attempt).map_err(|err| err.message),
+        |_| sent.set(true),
+    );
+    assert_eq!(
+        came,
+        RoutineDeliveryResult::Refused,
+        "a routine deleted between the step and the handoff is refused"
+    );
+    assert!(!sent.get(), "no turn of a routine the person deleted");
+}
+
+/// The turn the order carries in the test above, as a closure.
+fn a_turn_ok() -> Result<Ask, String> {
+    Ok(a_turn())
 }

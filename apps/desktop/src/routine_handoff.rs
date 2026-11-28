@@ -99,43 +99,66 @@ pub(crate) fn deliver_routine(
     let Some(app) = APP.get() else {
         return RoutineDeliveryResult::Failed;
     };
-    if !bus().claim(&letter.execution) {
-        return RoutineDeliveryResult::Busy;
-    }
-    let turn = crate::remote_talk::where_of(&letter.project, &letter.conversation).and_then(
-        |(history, orchestrator, root)| {
-            routine_ask(
-                &letter,
-                &history,
-                orchestrator.as_deref(),
-                &root.display().to_string(),
+    let (conversation, execution) = (letter.conversation.clone(), letter.execution.clone());
+    deliver_in_order(
+        &letter.execution,
+        || {
+            crate::remote_talk::where_of(&letter.project, &letter.conversation).and_then(
+                |(history, orchestrator, root)| {
+                    routine_ask(
+                        &letter,
+                        &history,
+                        orchestrator.as_deref(),
+                        &root.display().to_string(),
+                    )
+                },
             )
         },
-    );
-    let Ok(ask) = turn else {
-        bus().unclaim(&letter.execution);
+        handed,
+        move |ask| {
+            tauri::async_runtime::spawn(async move {
+                let ran = crate::channel_talk::turn_in(app, &conversation, ask).await;
+                match ran {
+                    Ok(end) => settled(Outcome::Ended(end)),
+                    // The conversation had a turn between the claim and this
+                    // one: the letter waits for its end, and nothing counts.
+                    Err(err) if matches!(err.code, ErrorCode::Conflict | ErrorCode::Busy) => {
+                        settled(Outcome::Waited)
+                    }
+                    Err(_) => settled(Outcome::NeverLeft),
+                }
+                // Held until the state took the end, so a clock that comes
+                // in between sees the delivery alive and closes nothing of
+                // it.
+                bus().unclaim(&execution);
+            });
+        },
+    )
+}
+
+/// One letter's delivery, in the one order it keeps: the execution claimed
+/// on the bus, the turn built, the handoff marked, and only then the turn
+/// sent. The send is handed in — production spawns the chat's turn — so
+/// the order itself is what a test can hold: a refused handoff reaches no
+/// send at all, and the claim it leaves behind comes off.
+fn deliver_in_order(
+    execution: &str,
+    turn: impl FnOnce() -> Result<Ask, String>,
+    handed: impl FnOnce() -> Result<(), String>,
+    send: impl FnOnce(Ask),
+) -> RoutineDeliveryResult {
+    if !bus().claim(execution) {
+        return RoutineDeliveryResult::Busy;
+    }
+    let Ok(ask) = turn() else {
+        bus().unclaim(execution);
         return RoutineDeliveryResult::Failed;
     };
     if handed().is_err() {
-        bus().unclaim(&letter.execution);
+        bus().unclaim(execution);
         return RoutineDeliveryResult::Refused;
     }
-    let (conversation, execution) = (letter.conversation.clone(), letter.execution.clone());
-    tauri::async_runtime::spawn(async move {
-        let ran = crate::channel_talk::turn_in(app, &conversation, ask).await;
-        match ran {
-            Ok(end) => settled(Outcome::Ended(end)),
-            // The conversation had a turn between the claim and this one:
-            // the letter waits for its end, and nothing counts.
-            Err(err) if matches!(err.code, ErrorCode::Conflict | ErrorCode::Busy) => {
-                settled(Outcome::Waited)
-            }
-            Err(_) => settled(Outcome::NeverLeft),
-        }
-        // Held until the state took the end, so a clock that comes in
-        // between sees the delivery alive and closes nothing of it.
-        bus().unclaim(&execution);
-    });
+    send(ask);
     RoutineDeliveryResult::Delivered
 }
 
