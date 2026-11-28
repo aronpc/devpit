@@ -12,8 +12,18 @@ use std::sync::{Arc, Mutex};
 
 use devpit_rpc::{ErrorCode, RpcError};
 
-use crate::chat::Talking;
 use crate::steering::Steering;
+
+/// The turns in flight, by conversation, so one can be stopped.
+#[derive(Default, Clone)]
+pub struct Talking {
+    /// The pid serving each conversation, `None` while its turn is still
+    /// starting. A key here means a turn is claimed — see `Talking::begin`.
+    pub(crate) running: Arc<Mutex<HashMap<String, Option<u32>>>>,
+    /// Stops asked of a turn whose process had not started yet, carried out
+    /// as it starts. Written and read under `running`'s lock.
+    pub(crate) stopping: Arc<Mutex<HashMap<String, Signal>>>,
+}
 
 /// The claim a turn holds while it runs.
 ///

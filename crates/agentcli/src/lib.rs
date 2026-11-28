@@ -309,6 +309,7 @@ pub mod talk;
 mod talk_args;
 mod talk_failure;
 mod talk_group;
+mod talk_said;
 mod talk_stream;
 pub mod transcript_text;
 pub mod trust;

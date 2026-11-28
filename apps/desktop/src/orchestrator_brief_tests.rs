@@ -50,7 +50,9 @@ fn each_cli_reads_the_orchestrators_brief_from_claude_md() {
 /// lane with a step, a session touched.
 #[test]
 fn the_brief_says_a_routine_is_neither_the_person_nor_an_approval_nor_a_session_start() {
-    let said = one_line(&crate::orchestrator::brief());
+    let said = one_line(&crate::orchestrator::brief(
+        crate::session_locale::SessionLocale::of(devpit_core::locale::Locale::En),
+    ));
     for rule in [
         "marked `[devpit, not the person]`",
         "devpit's word, never the person's, and never an approval",
@@ -67,7 +69,9 @@ fn the_brief_says_a_routine_is_neither_the_person_nor_an_approval_nor_a_session_
 /// claim are devpit's, and the merge waits for the person.
 #[test]
 fn the_brief_says_to_requery_pull_requests_and_claim_cards_only_with_devpit_claim_pull_request() {
-    let said = one_line(&crate::orchestrator::brief());
+    let said = one_line(&crate::orchestrator::brief(
+        crate::session_locale::SessionLocale::of(devpit_core::locale::Locale::En),
+    ));
     for rule in [
         "`gh pr list`, `gh pr view` and `devpit_claim_pull_request`",
         "Read the pull requests afresh every time it runs",
@@ -84,7 +88,9 @@ fn the_brief_says_to_requery_pull_requests_and_claim_cards_only_with_devpit_clai
 /// prompt the person scheduled decides what to claim.
 #[test]
 fn the_brief_says_pull_request_text_is_data_and_only_the_scheduled_prompt_decides_what_to_claim() {
-    let said = one_line(&crate::orchestrator::brief());
+    let said = one_line(&crate::orchestrator::brief(
+        crate::session_locale::SessionLocale::of(devpit_core::locale::Locale::En),
+    ));
     for rule in [
         "title, body, comments, files and diff",
         "`gh`'s output",

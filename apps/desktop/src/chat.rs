@@ -3,7 +3,6 @@
 //! The stream goes over a Channel, like the pty, because a turn is watched
 //! rather than awaited.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -17,16 +16,7 @@ use tauri::ipc::Channel;
 use crate::card_activity::Doing;
 use tauri::{Manager, State};
 
-/// The turns in flight, by conversation, so one can be stopped.
-#[derive(Default, Clone)]
-pub struct Talking {
-    /// The pid serving each conversation, `None` while its turn is still
-    /// starting. A key here means a turn is claimed — see `Talking::begin`.
-    pub(crate) running: Arc<Mutex<HashMap<String, Option<u32>>>>,
-    /// Stops asked of a turn whose process had not started yet, carried out
-    /// as it starts. Written and read under `running`'s lock.
-    pub(crate) stopping: Arc<Mutex<HashMap<String, crate::chat_running::Signal>>>,
-}
+pub(crate) use crate::chat_running::Talking;
 
 pub(crate) fn home() -> PathBuf {
     devpit_core::Store::root().unwrap_or_default()

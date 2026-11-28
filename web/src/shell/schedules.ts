@@ -1,4 +1,5 @@
 import type { Cadence, RoutineRuns, RoutineKind, Schedule, ScheduleState, Warning } from '../gen/bindings'
+import { t } from '../i18n'
 import { formatDate } from '../i18n/format'
 import { minutes, offsetNow } from './channelRules'
 
@@ -37,12 +38,12 @@ export type HeldCadence =
 /** Why the cadence as the form holds it cannot be saved, if it cannot. */
 export function cadenceProblem(held: HeldCadence): string | null {
   if (held.mode === 'fixed') {
-    return /^([01]\d|2[0-3]):[0-5]\d$/.test(held.time) ? null : 'a routine runs at a time of the day, as HH:MM'
+    return /^([01]\d|2[0-3]):[0-5]\d$/.test(held.time) ? null : t('workspace.schedules.problem.time')
   }
   const every = Number(held.every)
-  if (!Number.isInteger(every) || every < 1) return 'say how often it runs, in whole numbers'
+  if (!Number.isInteger(every) || every < 1) return t('workspace.schedules.problem.whole')
   const total = held.unit === 'hours' ? every * 60 : every
-  return total >= LEAST_INTERVAL_MINUTES ? null : `a routine runs at least every ${LEAST_INTERVAL_MINUTES} minutes`
+  return total >= LEAST_INTERVAL_MINUTES ? null : t('workspace.schedules.problem.least', { least: LEAST_INTERVAL_MINUTES })
 }
 
 /** The cadence the person set, once `cadenceProblem` has nothing to say. */
@@ -60,10 +61,10 @@ export function cadenceOf(held: HeldCadence): Cadence {
 export function runsSaid(runs: RoutineRuns | null): string {
   if (!runs) return '—'
   return [
-    runs.capped ? 'Stopped by the daily ceiling' : null,
-    `${runs.today}/${MOST_RUNS_A_DAY} today`,
-    runs.pending ? 'Pending, retrying' : null,
-    runs.failures === 0 ? null : `${runs.failures} failed ${runs.failures === 1 ? 'run' : 'runs'}`,
+    runs.capped ? t('workspace.schedules.runs.capped') : null,
+    t('workspace.schedules.runs.today', { today: runs.today, most: MOST_RUNS_A_DAY }),
+    runs.pending ? t('workspace.schedules.runs.pending') : null,
+    runs.failures === 0 ? null : t('workspace.schedules.runs.failed', { count: runs.failures }),
   ]
     .filter(Boolean)
     .join(' · ')
