@@ -96,6 +96,46 @@ fn two_writers_of_different_settings_both_land() {
     assert_eq!(all["heartbeat"], json!(12));
 }
 
+/// The first read brings the folder's own file in, and that import is a
+/// write: set to interleave the way two connections really can — the reader
+/// finds nothing, parks between its read and its import, a writer lands a
+/// setting in that gap, and the reader comes back to write. The import used
+/// to commit its blob over the landed setting, taking it away.
+#[test]
+fn the_first_read_never_writes_over_a_concurrent_setting() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("state.db");
+    let folder = dir.path().join("work");
+
+    let (arrived_tx, arrived_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    FIRST_READ_GAP
+        .lock()
+        .expect("gap")
+        .replace((key_of(&folder), arrived_tx, release_rx));
+
+    let reader = Store::open(&path).expect("open");
+    let writer = Store::open(&path).expect("open");
+    let reading = {
+        let folder = folder.clone();
+        std::thread::spawn(move || {
+            reader.orchestrator_settings(&folder).expect("first read");
+        })
+    };
+
+    arrived_rx
+        .recv()
+        .expect("reader parked between read and write");
+    writer
+        .set_orchestrator_setting(&folder, "runs", json!({"delivered": true}))
+        .expect("write");
+    release_tx.send(()).expect("let the reader back in");
+    reading.join().expect("reader");
+
+    let all = writer.orchestrator_settings(&folder).expect("read");
+    assert_eq!(all["runs"], json!({"delivered": true}));
+}
+
 /// Several keys written together: when the write cannot happen, none of them
 /// lands, and what was there before is left as it was.
 #[test]
