@@ -5,7 +5,7 @@
 //! dropped rather than left holding a slot.
 
 use devpit_core::Store;
-use devpit_rpc::{Cadence, Kept, Routine};
+use devpit_rpc::{Cadence, Kept, Routine, TurnEnd};
 
 use super::{marked, unmarked};
 use crate::routine_delivery::{landed, step};
@@ -232,5 +232,73 @@ fn a_run_whose_routine_is_gone_is_dropped_rather_than_left_holding_a_slot() {
     assert!(
         !after.of.contains_key("a-routine-no-list-holds"),
         "a run without its routine is dropped, not kept"
+    );
+}
+
+/// The step's one hand lets go of the state to hand its letters to the
+/// bus, and in that gap the person may pause or delete the routine, or
+/// the execution be replaced by another attempt. The mark is the last
+/// look before the turn: it refuses all three, so no prompt of a routine
+/// the person stopped is ever sent.
+#[test]
+fn a_routine_paused_or_deleted_between_the_step_and_the_handoff_is_not_handed() {
+    let (dir, store) = state();
+    let folder = dir.path();
+    let all = on_disk(&store, folder);
+    let id = all[0].id.clone();
+    let due = all[0].next_at.expect("a next run");
+
+    // Paused in the gap: the mark refuses, and writes nothing — no
+    // delivery mark, no failure — for no turn of a paused routine begins.
+    let ones = step(&store, folder, ZONE, false, due).expect("step");
+    let attempt = ones[0].pending.attempt.clone();
+    crate::schedules_boundary::routine_paused(&store, folder, &id, true, due).expect("paused");
+    assert!(
+        marked(&store, folder, &id, &attempt).is_err(),
+        "a routine paused between the step and the handoff is not handed"
+    );
+    let after = routine_runs::read(&store, folder);
+    let pending = after.of[&id].pending.as_ref().expect("the execution waits");
+    assert!(!pending.delivered, "a refused letter is not marked out");
+    assert_eq!(after.of[&id].failures, 0, "a refused letter is no failure");
+
+    // Deleted in the gap: no list holds the routine, and its letter is
+    // refused the same.
+    crate::schedules_boundary::routine_paused(&store, folder, &id, false, due + MINUTE)
+        .expect("resumed");
+    crate::schedules_boundary::routine_deleted(&store, folder, &id).expect("deleted");
+    assert!(
+        marked(&store, folder, &id, &attempt).is_err(),
+        "a routine deleted between the step and the handoff is not handed"
+    );
+
+    // The attempt replaced in the gap — this letter's execution closed and
+    // another opened — is not handed either; the pending's own attempt
+    // still is.
+    let all = on_disk(&store, folder);
+    let other = all[0].id.clone();
+    let other_due = all[0].next_at.expect("a next run");
+    let ones = step(&store, folder, ZONE, false, other_due).expect("step");
+    let first = ones[0].pending.attempt.clone();
+    marked(&store, folder, &other, &first).expect("marked");
+    landed(
+        &store,
+        folder,
+        ZONE,
+        &other,
+        Some(&TurnEnd::default()),
+        other_due + MINUTE,
+    )
+    .expect("landed");
+    let ones = step(&store, folder, ZONE, false, other_due + 6 * MINUTE).expect("step");
+    let second = ones[0].pending.attempt.clone();
+    assert_ne!(first, second, "the next execution is another attempt");
+    assert!(
+        marked(&store, folder, &other, &first).is_err(),
+        "a letter whose attempt was replaced is not handed"
+    );
+    assert!(
+        marked(&store, folder, &other, &second).is_ok(),
+        "the pending's own attempt still is"
     );
 }

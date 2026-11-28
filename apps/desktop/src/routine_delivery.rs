@@ -205,6 +205,10 @@ fn deliver(app: &AppHandle, folder: &Path, project: &str, window: (&str, i32), o
         move |came| hand.came_to(came),
     ) {
         RoutineDeliveryResult::Delivered | RoutineDeliveryResult::Busy => {}
+        // The mark refused the letter — the routine paused, deleted, or
+        // its attempt replaced since the step: nothing counts and nothing
+        // settles, for the state the person left stands.
+        RoutineDeliveryResult::Refused => {}
         RoutineDeliveryResult::Failed => closing.settled(None),
     }
 }

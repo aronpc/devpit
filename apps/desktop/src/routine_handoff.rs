@@ -39,6 +39,10 @@ pub(crate) enum RoutineDeliveryResult {
     /// Its own turn, from the tick that handed it, still runs: this one
     /// waits, and nothing counts.
     Busy,
+    /// The mark refused it — the routine paused, deleted, or its attempt
+    /// replaced between the step and the mark: no turn begins, nothing
+    /// counts, and the state stands as the person left it.
+    Refused,
     /// It never left: the pending stays for the retry, and the failure
     /// counts.
     Failed,
@@ -79,7 +83,10 @@ pub(crate) fn routine_ask(
 /// delivery came to. `handed` runs once, before the turn starts: its write
 /// is what the delivery stands on — until the attempt is marked out on
 /// disk the turn does not begin, and once it is, no devpit that comes back
-/// after a fall hands the same prompt again. `settled` is called once,
+/// after a fall hands the same prompt again. A `handed` that errs — the
+/// mark refused the letter: the routine paused, deleted, or its attempt
+/// replaced since the step — sends no turn, counts nothing and settles
+/// nothing. `settled` is called once,
 /// when the turn ends: with its end when it ran — errored or answered —
 /// with nothing when the letter never arrived, and with
 /// [`Outcome::Waited`] when the conversation had a turn of its own, in
@@ -111,7 +118,7 @@ pub(crate) fn deliver_routine(
     };
     if handed().is_err() {
         bus().unclaim(&letter.execution);
-        return RoutineDeliveryResult::Failed;
+        return RoutineDeliveryResult::Refused;
     }
     let (conversation, execution) = (letter.conversation.clone(), letter.execution.clone());
     tauri::async_runtime::spawn(async move {
@@ -134,7 +141,10 @@ pub(crate) fn deliver_routine(
 
 /// The handoff reached the chat: `attempt` marked out on disk, under the
 /// one hand, before the turn starts — the durable half of the claim the
-/// bus holds in memory, which a restart leaves empty.
+/// bus holds in memory, which a restart leaves empty. Marking out is the
+/// last look at the routine: paused, deleted, or no longer on this
+/// attempt since the step handed it, the mark refuses — no turn of a
+/// routine the person stopped ever begins.
 pub(crate) fn marked(
     store: &Store,
     folder: &Path,
@@ -157,9 +167,26 @@ pub(crate) fn unmarked(
 
 /// The attempt's delivered mark, set as `out` says, in the one write the
 /// boundary holds for the whole step, under the one hand — so no settle
-/// or clock step reads between its read and its write.
+/// or clock step reads between its read and its write. Marking out is
+/// refused, with nothing written, when the routine no longer stands to be
+/// handed — the step's hand let go before the bus took the letter, and in
+/// that gap the person may have paused or deleted it, or its one
+/// execution been replaced by another attempt. Taking the mark off stays
+/// tolerant: the run it marked may since have closed.
 fn mark(store: &Store, folder: &Path, id: &str, attempt: &str, out: bool) -> Result<(), RpcError> {
-    crate::schedules_boundary::rework_kept(store, folder, |_all, runs, _history| {
+    crate::schedules_boundary::rework_kept(store, folder, |all, runs, _history| {
+        let stands = all.iter().any(|kept| kept.id == id && !kept.paused)
+            && runs
+                .of
+                .get(id)
+                .and_then(|one| one.pending.as_ref())
+                .is_some_and(|pending| pending.attempt == attempt);
+        if out && !stands {
+            return Err(RpcError::new(
+                ErrorCode::Conflict,
+                "the routine was paused, deleted, or its execution replaced before the turn",
+            ));
+        }
         if let Some(pending) = runs
             .of
             .get_mut(id)
