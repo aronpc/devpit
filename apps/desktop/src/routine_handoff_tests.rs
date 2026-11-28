@@ -10,7 +10,7 @@ use std::cell::Cell;
 use devpit_rpc::{Ask, Cadence, Kept, Routine, TurnEnd};
 
 use super::{deliver_in_order, marked, unmarked, RoutineDeliveryResult};
-use crate::routine_delivery::{landed, step};
+use crate::routine_delivery::{after_handoff, landed, step};
 use crate::routine_runs;
 use crate::routine_schedule::saved;
 use crate::session_bus::Bus;
@@ -391,4 +391,58 @@ fn a_refused_handoff_never_sends_the_turn_nor_counts_a_failure() {
 /// The turn the order carries in the test above, as a closure.
 fn a_turn_ok() -> Result<Ask, String> {
     Ok(a_turn())
+}
+
+/// The order's refusal, proved silent at the send, is silent at the settle
+/// too — through the delivery's own one, on the real store: the chain the
+/// clock runs end to end, from the step's letter to the failure counter,
+/// counts nothing for a routine the person paused in the gap, while a
+/// letter that never left, through the same settle, counts.
+#[test]
+fn a_refused_handoff_through_the_deliverys_settle_counts_nothing_on_disk() {
+    let (dir, store) = state();
+    let folder = dir.path();
+    let all = on_disk(&store, folder);
+    let id = all[0].id.clone();
+    let due = all[0].next_at.expect("a next run");
+
+    // The step hands one letter; the person pauses the routine before the
+    // handoff takes it.
+    let ones = step(&store, folder, ZONE, false, due).expect("step");
+    let attempt = ones[0].pending.attempt.clone();
+    crate::schedules_boundary::routine_paused(&store, folder, &id, true, due).expect("paused");
+
+    // The delivery's settle — what `deliver` hands the handoff's answer —
+    // is the real failure counter, and a refusal calls it not at all.
+    let came = deliver_in_order(
+        &attempt,
+        a_turn_ok,
+        || marked(&store, folder, &id, &attempt).map_err(|err| err.message),
+        |_| {},
+    );
+    after_handoff(came, || {
+        let _ = landed(&store, folder, ZONE, &id, None, due + MINUTE);
+    });
+    let after = routine_runs::read(&store, folder);
+    assert_eq!(
+        after.of[&id].failures, 0,
+        "a refused handoff counts no failure through the delivery's settle"
+    );
+
+    // The same settle, a letter that never left: one failure — the counter
+    // is real, and only the refusal is silent.
+    let came = deliver_in_order(
+        &attempt,
+        || Err("the letter never left".to_owned()),
+        || marked(&store, folder, &id, &attempt).map_err(|err| err.message),
+        |_| {},
+    );
+    after_handoff(came, || {
+        let _ = landed(&store, folder, ZONE, &id, None, due + 2 * MINUTE);
+    });
+    let after = routine_runs::read(&store, folder);
+    assert_eq!(
+        after.of[&id].failures, 1,
+        "a letter that never left counts through the same settle"
+    );
 }

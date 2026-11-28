@@ -199,17 +199,26 @@ fn deliver(app: &AppHandle, folder: &Path, project: &str, window: (&str, i32), o
     };
     let hand = closing.clone();
     let mark = closing.clone();
-    match routine_handoff::deliver_routine(
-        letter(project, one),
-        move || mark.handed(),
-        move |came| hand.came_to(came),
-    ) {
+    after_handoff(
+        routine_handoff::deliver_routine(
+            letter(project, one),
+            move || mark.handed(),
+            move |came| hand.came_to(came),
+        ),
+        || closing.settled(None),
+    );
+}
+
+/// What the handoff's answer leaves the delivery to settle: a letter that
+/// never left counts its failure here and now, and nothing else is this
+/// hand's to settle — the mark refused a letter whose routine the person
+/// paused, deleted, or replaced since the step, so the state they left
+/// stands, and a delivered or busy one settles when its turn ends.
+pub(crate) fn after_handoff(result: RoutineDeliveryResult, settle_failure: impl FnOnce()) {
+    match result {
         RoutineDeliveryResult::Delivered | RoutineDeliveryResult::Busy => {}
-        // The mark refused the letter — the routine paused, deleted, or
-        // its attempt replaced since the step: nothing counts and nothing
-        // settles, for the state the person left stands.
         RoutineDeliveryResult::Refused => {}
-        RoutineDeliveryResult::Failed => closing.settled(None),
+        RoutineDeliveryResult::Failed => settle_failure(),
     }
 }
 

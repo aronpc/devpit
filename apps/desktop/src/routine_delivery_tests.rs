@@ -1,15 +1,17 @@
 //! The clock's hand to the session bus: pauses before everything and no due
 //! time moved under them, one execution per routine whatever piled up, a
-//! busy or failed delivery retried as the same turn, the turn itself in
-//! its execution's own conversation with its routine's origin — and the
-//! whole step, closing and letters, under one hand and in one write.
+//! busy or failed delivery retried as the same turn, a refused handoff
+//! settling nothing while a failed one counts, the turn itself in its
+//! execution's own conversation with its routine's origin — and the whole
+//! step, closing and letters, under one hand and in one write.
 
 use devpit_core::Store;
 use devpit_rpc::{Cadence, Conversation, Routine, TurnEnd, TurnFrom};
 
-use super::{landed, letter, step};
+use super::{after_handoff, landed, letter, step};
 use crate::routine_runs;
 use crate::session_bus::{self, routine_handoff};
+use routine_handoff::RoutineDeliveryResult;
 
 /// Friday 2026-11-13, 00:00 UTC.
 const FRIDAY: i64 = 1_794_528_000;
@@ -191,6 +193,27 @@ fn a_busy_or_failed_delivery_keeps_one_pending_execution_and_retries_it() {
     assert_eq!(again.len(), 1);
     assert_eq!(again[0].pending.attempt, first.pending.attempt);
     assert_eq!(again[0].pending.conversation, first.pending.conversation);
+}
+
+/// What the handoff's answer settles: only a letter that never left counts
+/// its failure. A refusal — the routine the person paused, deleted, or
+/// whose execution was replaced since the step — settles nothing, for the
+/// state they left stands; a delivered or busy one is the turn's own end
+/// to settle, not the hand's.
+#[test]
+fn a_refused_handoff_settles_nothing_while_a_failed_one_counts() {
+    let settles = |result: RoutineDeliveryResult, expected: usize| {
+        let mut calls = 0;
+        after_handoff(result, || calls += 1);
+        assert_eq!(
+            calls, expected,
+            "{result:?} called the settle {calls} time(s), not {expected}"
+        );
+    };
+    settles(RoutineDeliveryResult::Delivered, 0);
+    settles(RoutineDeliveryResult::Busy, 0);
+    settles(RoutineDeliveryResult::Refused, 0);
+    settles(RoutineDeliveryResult::Failed, 1);
 }
 
 #[test]
