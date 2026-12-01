@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { Schedule, Schedules } from '../gen/bindings'
+import { formatDate } from '../i18n/format'
 
 /* Friday 2026-11-13, 12:00 UTC: 09:00 in São Paulo. */
 const AT = 1_794_571_200
@@ -238,7 +239,11 @@ describe('the Schedules menu of an orchestrator', () => {
   it('a_schedule_row_shows_next_run_daily_count_pending_retry_and_failure', async () => {
     render(<SchedulesPane />)
     const run = await row('Summarize the open pull requests')
-    expect(within(run).getByText(/09:00/)).toBeTruthy()
+    /* A free prompt routine keeps no zone on its row, so its next run reads
+       in this window's zone: 09:00 in São Paulo, 12:00 on a runner in UTC.
+       The time expected is the same instant, said in that zone. */
+    const nextRun = formatDate(new Date(AT * 1000), { hour: '2-digit', minute: '2-digit' })
+    expect(within(run).getByText((_, cell) => cell?.getAttribute('role') === 'cell' && cell.textContent.includes(nextRun))).toBeTruthy()
     expect(within(run).getByText(/12\/288 today/)).toBeTruthy()
     expect(within(run).getByText(/Pending, retrying/)).toBeTruthy()
     expect(within(run).getByText(/2 failed runs/)).toBeTruthy()
