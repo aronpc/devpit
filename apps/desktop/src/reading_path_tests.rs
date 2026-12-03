@@ -46,3 +46,21 @@ fn a_file_that_holds_a_secret_is_never_read() {
         );
     }
 }
+
+/// A personal file outside the viewer's places is refused, beside the
+/// permitted ones in the test above: a linked reading hands back an
+/// absolute path under the home's own project folders, and that answer
+/// opens nothing else in the personal folder.
+#[test]
+fn a_personal_file_outside_the_viewers_places_is_refused() {
+    let (projects, installs, home) = roots();
+    for no in [
+        "/h/.devpit/notes/diary.txt",
+        "/h/.devpit/devflow/devflow.yaml",
+    ] {
+        assert!(
+            !readable(Path::new(no), &projects, &installs, &home),
+            "{no}"
+        );
+    }
+}

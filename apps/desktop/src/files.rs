@@ -17,7 +17,6 @@ use crate::kinds::{kind_of, media_type};
 use crate::refusing::{
     not_a_file, past_the_ceiling, too_big_to_draw, MOST_BYTES, MOST_MEDIA_BYTES,
 };
-use crate::roots::root_of;
 
 pub(crate) fn modified(path: &Path) -> f64 {
     std::fs::metadata(path)
@@ -64,7 +63,7 @@ pub(crate) fn file_read_now(
     worktree_id: Option<String>,
     path: String,
 ) -> Result<FileContents, RpcError> {
-    contents(&root_of(&project_id, worktree_id.as_deref())?, path)
+    crate::reading_linked::read_now(&project_id, worktree_id.as_deref(), path)
 }
 
 /// The same reading, against whichever root the caller is standing in.
@@ -76,14 +75,19 @@ pub(crate) fn file_read_now(
 pub(crate) fn contents(root: &Path, path: String) -> Result<FileContents, RpcError> {
     let resolved = devpit_core::tree::resolve(root, &path)
         .map_err(|err| RpcError::new(ErrorCode::Forbidden, err.to_string()))?;
+    contents_at(&resolved, path)
+}
 
-    let meta = std::fs::metadata(&resolved).ok();
+/// The half of [`contents`] past the containment check: reading a path
+/// already resolved, so a caller can tell absence from refusal first.
+pub(crate) fn contents_at(resolved: &Path, path: String) -> Result<FileContents, RpcError> {
+    let meta = std::fs::metadata(resolved).ok();
     let bytes = meta.as_ref().map(|meta| meta.len()).unwrap_or_default();
 
     if meta.is_some_and(|meta| !meta.is_file()) {
         return Ok(FileContents {
             full_path: resolved.display().to_string(),
-            read_at: modified(&resolved),
+            read_at: modified(resolved),
             not_shown: Some(not_a_file(&path)),
             kind: FileKind::Binary,
             bytes: bytes as f64,
@@ -97,7 +101,7 @@ pub(crate) fn contents(root: &Path, path: String) -> Result<FileContents, RpcErr
     // only sniffed, and one that grew past it since `metadata` is refused as
     // if it had been that size all along.
     let (raw, bytes) =
-        read_bounded(&resolved, bytes).map_err(|err| RpcError::internal(err.to_string()))?;
+        read_bounded(resolved, bytes).map_err(|err| RpcError::internal(err.to_string()))?;
     let head = &raw[..raw.len().min(512)];
     let kind = kind_of(&path, head);
 
@@ -129,7 +133,7 @@ pub(crate) fn contents(root: &Path, path: String) -> Result<FileContents, RpcErr
 
     Ok(FileContents {
         full_path: resolved.display().to_string(),
-        read_at: modified(&resolved),
+        read_at: modified(resolved),
         path,
         text,
         not_shown,

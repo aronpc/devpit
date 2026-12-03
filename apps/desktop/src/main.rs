@@ -246,6 +246,7 @@ mod ptyd_tap;
 #[cfg(unix)]
 mod ptyd_watch;
 mod question;
+mod reading_linked;
 mod reading_path;
 mod rebound;
 mod receipts;
