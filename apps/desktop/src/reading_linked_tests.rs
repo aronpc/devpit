@@ -1,5 +1,6 @@
 //! The search through the linked projects' artifacts, on temporary
-//! directories with the data spelled out: no store, no real home.
+//! directories with the data spelled out — a store, where a test needs one,
+//! opened on a tempdir of its own, never the person's.
 
 use std::path::{Path, PathBuf};
 
@@ -31,10 +32,56 @@ fn write(path: &Path, text: &str) {
 fn the_root_is_read_when_the_file_is_there() {
     let root = tempfile::tempdir().expect("tempdir");
     write(&root.path().join("notes.txt"), "from the root\n");
-    let read = read("an id nothing looks up", root.path(), "notes.txt".into())
-        .expect("the root's own reading");
+    let read = read(root.path(), "notes.txt".into(), |_, _| {
+        panic!("the file was there: no search was theirs to start")
+    })
+    .expect("the root's own reading");
     assert_eq!(read.text.as_deref(), Some("from the root\n"));
     assert_eq!(read.path, "notes.txt");
+}
+
+/// The root wins when the root and a linked project have the file: the
+/// artifact is a different file that happens to share the path.
+#[test]
+fn the_root_wins_when_the_root_and_the_linked_have_the_file() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let root = tempfile::tempdir().expect("tempdir");
+    write(&root.path().join("notes.txt"), "from the root\n");
+    let folder = artifacts_in(home.path(), "one");
+    write(&folder.join("notes.txt"), "from the artifacts\n");
+    let read = read(root.path(), "notes.txt".into(), |root, relative| {
+        linked_reading(
+            root,
+            relative,
+            home.path(),
+            &[linked("One project of mine", folder.clone())],
+        )
+    })
+    .expect("the root's own reading");
+    assert_eq!(read.text.as_deref(), Some("from the root\n"));
+    assert_eq!(read.path, "notes.txt");
+}
+
+/// A file absent at the root comes from the linked project's artifact, by
+/// its absolute path so the screen opens it read-only.
+#[test]
+fn a_file_absent_at_the_root_comes_by_the_artifacts_absolute_path() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let root = tempfile::tempdir().expect("tempdir");
+    let folder = artifacts_in(home.path(), "one");
+    write(&folder.join("late.md"), "from the artifacts\n");
+    let read = read(root.path(), "late.md".into(), |root, relative| {
+        linked_reading(
+            root,
+            relative,
+            home.path(),
+            &[linked("One project of mine", folder.clone())],
+        )
+    })
+    .expect("the linked reading through the root's absence");
+    assert_eq!(read.text.as_deref(), Some("from the artifacts\n"));
+    let at = folder.join("late.md").canonicalize().expect("the artifact");
+    assert_eq!(read.path, at.display().to_string());
 }
 
 /// A file missing from the root comes back from the one linked project,
@@ -173,7 +220,33 @@ fn a_missing_artifacts_folder_is_no_candidate() {
     assert_eq!(read.text.as_deref(), Some("from the folder that exists\n"));
 }
 
-/// `..` out of the root is refused as it always was, with the target there.
+/// A folder named like the path is no candidate: only a file is, and the
+/// one file in another project opens without a word about the folder.
+#[test]
+fn a_directory_named_like_the_path_is_no_candidate_and_the_one_file_opens() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let root = tempfile::tempdir().expect("tempdir");
+    let with_folder = artifacts_in(home.path(), "one");
+    std::fs::create_dir_all(with_folder.join("notes.md")).expect("the directory");
+    let with_file = artifacts_in(home.path(), "two");
+    write(&with_file.join("notes.md"), "the only file\n");
+    let read = linked_reading(
+        root.path(),
+        "notes.md",
+        home.path(),
+        &[
+            linked("The project with a folder there", with_folder),
+            linked("The project with the file", with_file.clone()),
+        ],
+    )
+    .expect("the one file answers");
+    assert_eq!(read.text.as_deref(), Some("the only file\n"));
+    let at = with_file.join("notes.md").canonicalize().expect("the file");
+    assert_eq!(read.path, at.display().to_string());
+}
+
+/// `..` out of the root is refused as it always was, with the target there
+/// — and no search starts behind a refusal.
 #[test]
 fn a_path_climbing_out_of_the_root_is_refused_with_the_target_there() {
     let root = tempfile::tempdir().expect("tempdir");
@@ -181,12 +254,15 @@ fn a_path_climbing_out_of_the_root_is_refused_with_the_target_there() {
     write(&outside.path().join("target.txt"), "out there\n");
     let sibling = outside.path().file_name().expect("a name");
     let climb = format!("../{}/target.txt", sibling.to_string_lossy());
-    let err =
-        read("an id nothing looks up", root.path(), climb).expect_err("the climb was allowed");
+    let err = read(root.path(), climb, |_, _| {
+        panic!("a refusal at the root does not start the search")
+    })
+    .expect_err("the climb was allowed");
     assert_eq!(err.code, ErrorCode::Forbidden);
 }
 
-/// A symlink out of the root is refused with its target there.
+/// A symlink out of the root is refused with its target there — and no
+/// search starts behind the refusal.
 #[cfg(unix)]
 #[test]
 fn a_symlink_out_of_the_root_is_refused_with_the_target_there() {
@@ -198,8 +274,10 @@ fn a_symlink_out_of_the_root_is_refused_with_the_target_there() {
         root.path().join("link.md"),
     )
     .expect("the link");
-    let err = read("an id nothing looks up", root.path(), "link.md".into())
-        .expect_err("the link was followed out");
+    let err = read(root.path(), "link.md".into(), |_, _| {
+        panic!("a refusal at the root does not start the search")
+    })
+    .expect_err("the link was followed out");
     assert_eq!(err.code, ErrorCode::Forbidden);
 }
 
@@ -280,8 +358,10 @@ fn a_dotdot_that_stays_inside_is_still_accepted() {
     let root = tempfile::tempdir().expect("tempdir");
     std::fs::create_dir_all(root.path().join("a")).expect("the folder");
     write(&root.path().join("b.txt"), "the root\n");
-    let read = read("an id nothing looks up", root.path(), "a/../b.txt".into())
-        .expect("the root's own reading");
+    let read = read(root.path(), "a/../b.txt".into(), |_, _| {
+        panic!("a `..` that stays inside is the root's own reading")
+    })
+    .expect("the root's own reading");
     assert_eq!(read.text.as_deref(), Some("the root\n"));
     let folder = artifacts_in(home.path(), "one");
     std::fs::create_dir_all(folder.join("sub")).expect("the folder");
@@ -294,4 +374,68 @@ fn a_dotdot_that_stays_inside_is_still_accepted() {
     )
     .expect("the linked reading");
     assert_eq!(read.text.as_deref(), Some("the artifacts\n"));
+}
+
+/// The artifact is read by the one path the search resolved, and named by
+/// that same path: the path handed back is the path of the file read.
+#[test]
+fn the_artifact_is_read_by_the_path_the_search_resolved() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let root = tempfile::tempdir().expect("tempdir");
+    let folder = artifacts_in(home.path(), "one");
+    write(
+        &folder.join("reports").join("late.md"),
+        "the one artifact\n",
+    );
+    let linked = [linked("One project of mine", folder)];
+    let Found::One { at } = search(root.path(), "reports/late.md", home.path(), &linked)
+        .expect("the search finds the one artifact")
+    else {
+        panic!("the search did not answer with the one artifact");
+    };
+    let read = linked_reading(root.path(), "reports/late.md", home.path(), &linked)
+        .expect("the linked reading");
+    assert_eq!(read.path, at.display().to_string());
+    assert_eq!(read.full_path, at.display().to_string());
+    assert_eq!(read.text.as_deref(), Some("the one artifact\n"));
+}
+
+/// A project that is not an orchestrator does not search the linked, even
+/// with links recorded for its folder: the links bound an orchestrator's
+/// chat, never a repository's reading.
+#[test]
+fn a_common_project_with_links_recorded_does_not_search_them() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let store = devpit_core::Store::open(&home.path().join("state.db")).expect("the store");
+    let home = home.path().canonicalize().expect("the home");
+    // A common project's root is its repository, wherever that is.
+    let plain = tempfile::tempdir().expect("tempdir");
+    let plain = plain.path().canonicalize().expect("the repository");
+    crate::orchestrator_links::set_in(&store, &plain, "projects", serde_json::json!(["prj_other"]))
+        .expect("links recorded for a plain project's folder");
+    let orchestrator = devpit_core::home::orchestrator_dir(&home, "orch_one").expect("the folder");
+    std::fs::create_dir_all(&orchestrator).expect("the orchestrator's folder");
+    crate::orchestrator_links::set_in(
+        &store,
+        &orchestrator,
+        "profile",
+        serde_json::json!("claude"),
+    )
+    .expect("the orchestrator's profile");
+    crate::orchestrator_links::set_in(
+        &store,
+        &orchestrator,
+        "projects",
+        serde_json::json!(["prj_other"]),
+    )
+    .expect("links recorded for the orchestrator's folder");
+
+    assert!(
+        !searches_the_linked(&store, &home, &plain),
+        "a common project's links are not searched"
+    );
+    assert!(
+        searches_the_linked(&store, &home, &orchestrator),
+        "an orchestrator's links are searched"
+    );
 }

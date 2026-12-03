@@ -27,31 +27,38 @@ pub(crate) fn read_now(
     path: String,
 ) -> Result<FileContents, RpcError> {
     let root = crate::roots::root_of(project_id, worktree_id)?;
-    read(project_id, &root, path)
+    read(&root, path, |root, relative| {
+        from_linked(project_id, root, relative)
+    })
 }
 
 /// The first attempt in `root`, and the search behind it. The cause is
-/// classified here, before it becomes an error: only absence starts a
+/// classified here, before it becomes an error: only absence starts the
 /// search, and everything else is refused exactly as before.
-pub(crate) fn read(project_id: &str, root: &Path, path: String) -> Result<FileContents, RpcError> {
+pub(crate) fn read<S>(root: &Path, path: String, search: S) -> Result<FileContents, RpcError>
+where
+    S: FnOnce(&Path, &str) -> Result<FileContents, RpcError>,
+{
     match resolve(root, &path) {
         Ok(resolved) => crate::files::contents_at(&resolved, path),
         Err(TreeError::Unreadable { source, .. })
             if source.kind() == std::io::ErrorKind::NotFound =>
         {
-            from_linked(project_id, root, &path)
+            search(root, &path)
         }
         Err(err) => Err(RpcError::new(ErrorCode::Forbidden, err.to_string())),
     }
 }
 
-/// The search, through the one store the links live in. A project with no
-/// links searches nothing: the file is nowhere, and the error says so.
+/// The search, through the one store the links live in — an orchestrator's
+/// links, no one else's. A project with no links searches nothing: the file
+/// is nowhere, and the error says so.
 fn from_linked(project_id: &str, root: &Path, relative: &str) -> Result<FileContents, RpcError> {
     let store = crate::projects::store()?;
     let home = Store::root()?;
     let ids = store
         .project(project_id)?
+        .filter(|row| searches_the_linked(&store, &home, Path::new(&row.root_path)))
         .map(|row| crate::orchestrator_links::linked_in(&store, Path::new(&row.root_path)))
         .unwrap_or_default();
     let lookup = |id: &str| {
@@ -63,6 +70,16 @@ fn from_linked(project_id: &str, root: &Path, relative: &str) -> Result<FileCont
             .transpose()
     };
     linked_reading(root, relative, &home, &artifacts_of(&ids, lookup)?)
+}
+
+/// Whether this project's folder is an orchestrator's, and so the one whose
+/// links are searched — recognized as the project list recognizes it. A
+/// common project's recorded links reach nothing here.
+pub(crate) fn searches_the_linked(store: &Store, home: &Path, folder: &Path) -> bool {
+    home.canonicalize()
+        .ok()
+        .and_then(|home| devpit_core::home::orchestrator_of(store, &home, folder))
+        .is_some()
 }
 
 /// The projects `ids` name, each with its artifacts folder. An id that no
@@ -83,21 +100,16 @@ where
 
 /// Where the search for a relative path ended.
 pub(crate) enum Found {
-    /// The one place that has it: the folder (the root of its own reading)
-    /// and the file itself, resolved.
-    One { folder: PathBuf, at: PathBuf },
+    /// The one place that has it: the file itself, resolved.
+    One { at: PathBuf },
     /// More than one linked project has it: their names.
     Several(Vec<String>),
     /// None does: every path that was tried, the root's included.
     Nowhere(Vec<String>),
 }
 
-/// The rule of the search. Each artifacts folder is the root of its own
-/// reading — `..` and links are judged by containment after resolving, as
-/// against a project root — and the folder itself, once resolved, has to
-/// stay inside devpit's home. An absent folder is no candidate; any other
-/// failure to reach one is an error, because a place that could not be
-/// opened is a place whose being the only one could not be checked.
+/// Each artifacts folder is the root of its own reading — resolved before
+/// containment is judged — and never reaches outside devpit's home.
 pub(crate) fn search(
     root: &Path,
     relative: &str,
@@ -108,7 +120,7 @@ pub(crate) fn search(
         .canonicalize()
         .map_err(|err| RpcError::internal(err.to_string()))?;
     let mut tried = vec![root.join(relative).display().to_string()];
-    let mut found: Vec<(String, PathBuf, PathBuf)> = Vec::new();
+    let mut found: Vec<(String, PathBuf)> = Vec::new();
     for one in linked {
         tried.push(one.folder.join(relative).display().to_string());
         let folder = match one.folder.canonicalize() {
@@ -135,7 +147,13 @@ pub(crate) fn search(
             ));
         }
         match resolve(&folder, relative) {
-            Ok(at) => found.push((one.name.clone(), folder, at)),
+            // Only a file is a candidate: a folder named like the path in
+            // one project does not stand against the file in another.
+            Ok(at) => {
+                if std::fs::metadata(&at).is_ok_and(|meta| meta.is_file()) {
+                    found.push((one.name.clone(), at));
+                }
+            }
             Err(TreeError::Unreadable { source, .. })
                 if source.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => return Err(RpcError::new(ErrorCode::Forbidden, err.to_string())),
@@ -143,17 +161,17 @@ pub(crate) fn search(
     }
     if found.len() > 1 {
         return Ok(Found::Several(
-            found.into_iter().map(|(name, ..)| name).collect(),
+            found.into_iter().map(|(name, _)| name).collect(),
         ));
     }
     match found.into_iter().next() {
-        Some((_, folder, at)) => Ok(Found::One { folder, at }),
+        Some((_, at)) => Ok(Found::One { at }),
         None => Ok(Found::Nowhere(tried)),
     }
 }
 
-/// The search answered: the one artifact read through `contents` and named
-/// by its absolute path, so the screen opens it read-only — or why not.
+/// The search answered: the one artifact read by the path the search
+/// resolved and named by it, so the screen opens it read-only — or why not.
 pub(crate) fn linked_reading(
     root: &Path,
     relative: &str,
@@ -161,11 +179,7 @@ pub(crate) fn linked_reading(
     linked: &[LinkedArtifacts],
 ) -> Result<FileContents, RpcError> {
     match search(root, relative, home, linked)? {
-        Found::One { folder, at } => {
-            let mut read = crate::files::contents(&folder, relative.to_owned())?;
-            read.path = at.display().to_string();
-            Ok(read)
-        }
+        Found::One { at } => Ok(crate::files::contents_at(&at, at.display().to_string())?),
         Found::Several(names) => Err(RpcError::new(
             ErrorCode::Conflict,
             t(
