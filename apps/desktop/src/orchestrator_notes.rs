@@ -301,8 +301,20 @@ pub(crate) fn briefed(
     let blocks = match carried(&read, project, held) {
         Carried::Whole(blocks) => blocks,
         // The rules stay whole where they are: one cut to fit is a rule
-        // the session does not know it has.
-        Carried::TooBig { headings, .. } => vec![where_the_rules_are(locale, &file, &headings)],
+        // the session does not know it has. The notice in their place has
+        // two shapes: the headings as the file writes them, while citing
+        // them still leaves the task [`LEAST_PROMPT`] — and when it does
+        // not, for the headings are themselves the person's text and as
+        // many as the file holds, a shape of a bounded size that names no
+        // heading, for a citation cut mid-heading is a reference lost.
+        Carried::TooBig { headings, .. } => {
+            let notice = where_the_rules_are(locale, &file, &headings);
+            if held + notice.chars().count() > LONGEST_BRIEF - LEAST_PROMPT {
+                vec![where_all_the_rules_are(locale, &file, project)]
+            } else {
+                vec![notice]
+            }
+        }
     };
     brief_from(prompt, None, address.into_iter().chain(blocks).collect())
 }
@@ -381,10 +393,11 @@ fn carried(read: &str, project: Option<ProjectName>, held: usize) -> Carried {
     let rules = blocks.iter().map(|one| one.chars().count()).sum::<usize>();
     if held + rules > LONGEST_BRIEF - LEAST_PROMPT {
         // Two sections may share one heading line; the pointer cites the
-        // line once.
+        // line once, in the order the file holds them.
+        let mut cited: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let mut headings: Vec<String> = Vec::new();
         for (heading, _) in general.iter().chain(own.iter()) {
-            if !headings.contains(heading) {
+            if cited.insert(heading.as_str()) {
                 headings.push(heading.clone());
             }
         }
@@ -402,12 +415,16 @@ fn carried(read: &str, project: Option<ProjectName>, held: usize) -> Carried {
 /// carrying its own "\n\n". Past the room they leave, the task gives up its
 /// tail, marked with "…"; it is the only part that gives way.
 fn brief_from(prompt: &str, preamble: Option<&str>, blocks: Vec<String>) -> String {
-    if preamble.is_none() && blocks.is_empty() {
-        // Nothing to carry: the prompt goes as it is, rather than trimmed.
-        return under_the_ceiling(prompt.to_owned());
+    if blocks.is_empty() && preamble.is_none_or(|one| one.trim().is_empty()) {
+        // Nothing to carry: the prompt goes as it is, whole, past the
+        // ceiling and all — an opening that refuses it still can.
+        return prompt.to_owned();
     }
     if prompt.trim().is_empty() && preamble.is_none_or(|one| one.trim().is_empty()) {
-        return under_the_ceiling(prompt.to_owned());
+        // A blank task opens nothing: it goes back exactly as it came,
+        // without the mark of a cut, or the opening would take the mark
+        // for a task and start what the person never said.
+        return prompt.to_owned();
     }
     let preamble = preamble.filter(|one| !one.is_empty());
     let held = preamble.map_or(0, |one| one.chars().count())
@@ -443,9 +460,11 @@ fn brief_from(prompt: &str, preamble: Option<&str>, blocks: Vec<String>) -> Stri
 }
 
 /// A brief never passes its ceiling: what cannot fit is cut and marked, as
-/// a task's tail is. The belt behind every budget above — it holds only
-/// when what must go whole is itself past the ceiling, a path longer than
-/// any filesystem gives.
+/// a task's tail is. The belt behind every budget above: the budgets leave
+/// nothing loose of a bounded size but the absolute path the notice names
+/// (a project's name beside it is a folder's name, which the filesystem
+/// itself bounds), so this cut holds only for a path longer than any
+/// filesystem gives.
 fn under_the_ceiling(brief: String) -> String {
     if brief.chars().count() <= LONGEST_BRIEF {
         return brief;
@@ -470,6 +489,52 @@ fn where_the_rules_are(locale: SessionLocale, file: &Path, headings: &[String]) 
         &[("file", &at), ("headings", &cited)],
     );
     format!("\n\n## Rules for sessions\n\n{said}")
+}
+
+/// What a brief says in place of rules that do not fit when citing the
+/// headings cannot fit either — too many of them, or one long enough on
+/// its own: no heading is named, for one cut short of whole is a reference
+/// lost. The session is sent to the file itself and told to follow every
+/// section under a `## Rules for sessions` heading, the general one and
+/// this project's own, the project named by name and id.
+fn where_all_the_rules_are(
+    locale: SessionLocale,
+    file: &Path,
+    project: Option<ProjectName>,
+) -> String {
+    let at = file.display().to_string();
+    let said = match project {
+        None => t_for(
+            locale.locale(),
+            "brief.tooManyRulesInFile",
+            &[("file", &at)],
+        ),
+        Some(one) => {
+            let named = said_project(one);
+            t_for(
+                locale.locale(),
+                "brief.tooManyProjectRulesInFile",
+                &[("file", &at), ("project", &named)],
+            )
+        }
+    };
+    format!("\n\n## Rules for sessions\n\n{said}")
+}
+
+/// The project as the bounded notice names it: its name said flat — a line
+/// break or a backtick in the person's own text must not break the notice's
+/// shape — beside its id, which devpit itself makes.
+fn said_project(project: ProjectName) -> String {
+    let flat = project
+        .name
+        .chars()
+        .map(|one| match one {
+            '`' => '\'',
+            said if said.is_control() => ' ',
+            said => said,
+        })
+        .collect::<String>();
+    format!("`{flat}` (id `{}`)", project.id)
 }
 
 /// What of the task a brief keeps, however long the rules — or a host's

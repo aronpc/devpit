@@ -505,6 +505,231 @@ fn rules_no_brief_holds_say_where_they_are_as_the_file_heads_them() {
     );
 }
 
+/// More matched sections than any notice could cite: the headings alone add
+/// up past the whole brief, and a citation cut mid-heading is a reference
+/// lost. The notice takes its bounded shape, which names no heading and
+/// sends the session to the file itself — every `## Rules for sessions`
+/// section, the general one and this project's own, the project named by
+/// name and id. Both languages, and every guarantee kept: the brief under
+/// the ceiling, the notice whole, the path and the address in, the task
+/// whole.
+#[test]
+fn too_many_sections_to_cite_send_the_session_to_the_file_itself() {
+    let dir = tempfile::tempdir().expect("dir");
+    let folder = dir.path().join("orchestrator/claude/workspace");
+    std::fs::create_dir_all(folder.join("context")).expect("dirs");
+    let held = "- Keep every commit to one theme and use English in all descriptions.\n";
+    let mut prefs = String::new();
+    for nth in 0..110 {
+        prefs.push_str(&format!(
+            "## Rules for sessions: prj_billing, unrelated-project-with-a-really-long-label-{nth:03}\n\n{held}\n"
+        ));
+    }
+    prefs.push_str("## Rules for sessions: billing\n\n- Never deploy without approval.\n");
+    std::fs::write(folder.join("context/preferences.md"), prefs).expect("prefs");
+    let at = folder.join("context/preferences.md");
+    for locale in [en(), pt()] {
+        let brief = briefed(locale, &folder, "Go.", Some(BILLING), false);
+        assert!(
+            brief.chars().count() <= LONGEST_BRIEF,
+            "{}",
+            brief.chars().count()
+        );
+        assert!(
+            brief.starts_with("Go.\n\n## "),
+            "the task is not whole and first: {brief}"
+        );
+        assert!(brief.contains("`orchestrator-workspace`"), "{brief}");
+        assert!(
+            brief.contains(&at.display().to_string()),
+            "the brief does not say where the rules are: {brief}"
+        );
+        // The bounded shape names no heading — and with a task this short
+        // nothing anywhere is cut, so no mark of a cut can be in the brief.
+        assert!(
+            !brief.contains("unrelated-project"),
+            "a heading is cited: {brief}"
+        );
+        assert!(!brief.contains('…'), "something was cut to fit: {brief}");
+        assert!(
+            brief.ends_with(&format!("`{}` (id `{}`).", BILLING.name, BILLING.id)),
+            "the notice does not end whole, naming the project: {brief}"
+        );
+        // A long task keeps its floor, cut and marked.
+        let long = briefed(locale, &folder, &"z".repeat(7_500), Some(BILLING), false);
+        assert!(
+            long.chars().count() <= LONGEST_BRIEF,
+            "{}",
+            long.chars().count()
+        );
+        let said = long.split("\n\n## ").next().expect("a heading follows");
+        assert!(said.ends_with('…'), "the cut task is not marked: {said}");
+        assert!(
+            said.chars().count() >= LEAST_PROMPT,
+            "{}",
+            said.chars().count()
+        );
+        assert!(long.contains(&at.display().to_string()), "{long}");
+    }
+}
+
+/// One matched heading can be longer than the whole brief: citing it as the
+/// file writes it cannot fit either, and the notice used to end cut
+/// mid-heading. The bounded shape carries no heading at all, so it holds
+/// here too — both languages, task whole, notice whole.
+#[test]
+fn a_heading_too_long_to_cite_leaves_a_notice_that_names_no_heading() {
+    let dir = tempfile::tempdir().expect("dir");
+    let folder = dir.path().join("orchestrator/claude/workspace");
+    std::fs::create_dir_all(folder.join("context")).expect("dirs");
+    let heading = format!(
+        "## Rules for sessions: {}prj_billing",
+        "other, ".repeat(1_300)
+    );
+    std::fs::write(
+        folder.join("context/preferences.md"),
+        format!(
+            "{heading}\n\n{}\n\n## Rules for sessions: prj_billing\n\n- Never deploy without approval.",
+            "o".repeat(7_100)
+        ),
+    )
+    .expect("prefs");
+    let at = folder.join("context/preferences.md");
+    for locale in [en(), pt()] {
+        let brief = briefed(locale, &folder, "Go.", Some(BILLING), false);
+        assert!(
+            brief.chars().count() <= LONGEST_BRIEF,
+            "{}",
+            brief.chars().count()
+        );
+        assert!(
+            brief.starts_with("Go.\n\n## "),
+            "the task is not whole and first: {brief}"
+        );
+        assert!(brief.contains("`orchestrator-workspace`"), "{brief}");
+        assert!(
+            brief.contains(&at.display().to_string()),
+            "the brief does not say where the rules are: {brief}"
+        );
+        assert!(
+            !brief.contains("other, other"),
+            "the long heading is cited, cut or whole: {brief}"
+        );
+        assert!(!brief.contains('…'), "something was cut to fit: {brief}");
+        let long = briefed(locale, &folder, &"z".repeat(7_500), Some(BILLING), false);
+        assert!(
+            long.chars().count() <= LONGEST_BRIEF,
+            "{}",
+            long.chars().count()
+        );
+        let said = long.split("\n\n## ").next().expect("a heading follows");
+        assert!(said.ends_with('…'), "the cut task is not marked: {said}");
+        assert!(
+            said.chars().count() >= LEAST_PROMPT,
+            "{}",
+            said.chars().count()
+        );
+    }
+}
+
+/// The bounded notice names the project as the person wrote it, but said
+/// flat: a backtick or a line break in the name must not break the notice's
+/// own shape.
+#[test]
+fn the_bounded_notice_names_a_hostile_project_name_said_flat() {
+    let dir = tempfile::tempdir().expect("dir");
+    let folder = dir.path().join("orchestrator/claude/workspace");
+    std::fs::create_dir_all(folder.join("context")).expect("dirs");
+    let heading = format!(
+        "## Rules for sessions: {}prj_billing",
+        "other, ".repeat(1_300)
+    );
+    std::fs::write(
+        folder.join("context/preferences.md"),
+        format!(
+            "{heading}\n\n{}\n\n## Rules for sessions: prj_billing\n\n- Never deploy without approval.",
+            "o".repeat(7_100)
+        ),
+    )
+    .expect("prefs");
+    let hostile = ProjectName {
+        id: "prj_billing",
+        name: "bill`ing\nwith a break",
+    };
+    let brief = briefed(en(), &folder, "Go.", Some(hostile), false);
+    assert!(
+        brief.ends_with(
+            "the general one and every one that names this project, \
+                         `bill'ing with a break` (id `prj_billing`)."
+        ),
+        "{brief}"
+    );
+}
+
+/// A notice whose citations would fit the brief itself but leave the task
+/// less than its floor gives way to the bounded shape all the same: the
+/// task keeps [`LEAST_PROMPT`] characters of itself, which the citations
+/// would have taken.
+#[test]
+fn a_notice_that_fits_but_starves_the_task_gives_way_to_the_bounded_one() {
+    let dir = tempfile::tempdir().expect("dir");
+    let folder = dir.path().join("orchestrator/claude/workspace");
+    std::fs::create_dir_all(folder.join("context")).expect("dirs");
+    // One heading near seven thousand characters: citing it would leave the
+    // brief room to spare and the task far short of its floor.
+    let heading = format!(
+        "## Rules for sessions: {}prj_billing",
+        "other, ".repeat(980)
+    );
+    std::fs::write(
+        folder.join("context/preferences.md"),
+        format!(
+            "{heading}\n\n{}\n\n## Rules for sessions: prj_billing\n\n- Never deploy without approval.",
+            "o".repeat(7_100)
+        ),
+    )
+    .expect("prefs");
+    for locale in [en(), pt()] {
+        let brief = briefed(locale, &folder, &"z".repeat(7_500), Some(BILLING), false);
+        assert!(
+            brief.chars().count() <= LONGEST_BRIEF,
+            "{}",
+            brief.chars().count()
+        );
+        let said = brief.split("\n\n## ").next().expect("a heading follows");
+        assert!(said.ends_with('…'), "the cut task is not marked: {said}");
+        assert!(
+            said.chars().count() >= LEAST_PROMPT,
+            "the citations starved the task: {}",
+            said.chars().count()
+        );
+        assert!(
+            !brief.contains("other, other"),
+            "the long heading is cited: {brief}"
+        );
+    }
+}
+
+/// A blank task opens nothing: it goes back exactly as it came, without the
+/// mark of a cut, so the opening still sees it blank and refuses — and with
+/// nothing to add, a prompt past the ceiling goes as it is too, whole.
+#[test]
+fn a_blank_task_goes_back_as_it_came_and_takes_no_mark_of_a_cut() {
+    let (_dir, folder) = preferences_in(RULES_LAST);
+    let blank = " ".repeat(8_001);
+    assert_eq!(briefed(en(), &folder, &blank, Some(BILLING), false), blank);
+    assert_eq!(briefed(pt(), &folder, &blank, None, false), blank);
+    // Nothing to carry — no address, no rules, an empty preamble — and the
+    // prompt goes whole, past the ceiling and all.
+    let bare = tempfile::tempdir().expect("bare");
+    let long = "x".repeat(8_500);
+    assert_eq!(
+        super::briefed_on_host(bare.path(), "", &long, None).expect("briefed"),
+        long
+    );
+    assert_eq!(brief_from(&long, None, Vec::new()), long);
+}
+
 /// Near the ceiling the rules still go whole, down to the prohibition they
 /// end with: the prompt gives up its tail, with a mark that it did.
 #[test]

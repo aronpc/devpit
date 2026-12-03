@@ -49,6 +49,8 @@
   "brief.reportSendMessage": "O orquestrador que iniciou você é `{name}`: use SendMessage para esse nome para reportar de volta. Ele mantém o nome quando o chat dele reinicia.",
   "brief.reportBus": "O orquestrador que iniciou você é `{name}`: mande mensagem para ele com devpit_session_message, sem `to`, para reportar de volta. Ele mantém o nome quando o chat dele reinicia.",
   "brief.rulesInFile": "As regras desta sessão não couberam neste brief: antes de qualquer coisa, leia `{file}` e siga as regras em {headings}.",
+  "brief.tooManyRulesInFile": "As regras desta sessão não couberam neste brief, e são seções demais para nomear: antes de qualquer coisa, leia `{file}` e siga toda seção sob um heading que comece com `## Rules for sessions`.",
+  "brief.tooManyProjectRulesInFile": "As regras desta sessão não couberam neste brief, e são seções demais para nomear: antes de qualquer coisa, leia `{file}` e siga toda seção sob um heading que comece com `## Rules for sessions` — a geral e toda que nomeie este projeto, {project}.",
   "briefing.running": {
     "one": "{count} em andamento",
     "other": "{count} em andamento"
