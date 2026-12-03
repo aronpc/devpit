@@ -336,9 +336,14 @@ fn a_start_on_production_keeps_its_gate_whatever_the_rules() {
     }
     let long = "z".repeat(7_500);
     // Twice 52 sections of rules: room for them is gone once the preamble
-    // of a thousand-character path takes its share.
+    // of a thousand-character path takes its share — the start is refused,
+    // saying how much the rules are and how much fits beside the gate.
     said(52);
-    match planned(
+    let gate = preamble_on(&host("production"), &deep);
+    let room = crate::orchestrator_notes::LONGEST_BRIEF
+        - crate::orchestrator_notes::LEAST_PROMPT
+        - (gate.chars().count() + "\n\n".chars().count());
+    let refused = match planned(
         &store,
         dir.path(),
         &project,
@@ -346,22 +351,26 @@ fn a_start_on_production_keeps_its_gate_whatever_the_rules() {
         "claude",
         &asked(&long),
     ) {
-        Err(why) => assert!(why.contains("shorten"), "{why}"),
-        Ok(plan) => {
-            assert!(
-                plan.line.contains("Nothing destructive"),
-                "the production gate was cut: {}",
-                plan.line
-            );
-            // The line is shell-quoted, apostrophes included: the phrase is
-            // checked without one.
-            assert!(
-                plan.line.contains("explicit yes in this session"),
-                "the production gate was cut: {}",
-                plan.line
-            );
-        }
-    }
+        Err(why) => why,
+        Ok(plan) => panic!(
+            "the start was planned with the gate's room taken: {}",
+            plan.line
+        ),
+    };
+    assert!(refused.contains("shorten"), "{refused}");
+    let sizes: Vec<usize> = refused
+        .split(|one: char| !one.is_ascii_digit())
+        .filter(|run| !run.is_empty())
+        .filter_map(|run| run.parse().ok())
+        .collect();
+    assert!(
+        sizes.contains(&room),
+        "how much fits is not said, {room} of it: {refused}"
+    );
+    assert!(
+        sizes.iter().any(|size| *size > room),
+        "how much the rules are is not said: {refused}"
+    );
     // When they fit beside it, the gate goes whole and the task gives way.
     said(30);
     let plan = planned(
