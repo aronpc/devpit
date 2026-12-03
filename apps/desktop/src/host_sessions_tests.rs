@@ -3,9 +3,6 @@ use serde_json::json;
 use super::*;
 use crate::fake_host::FakeHost;
 
-fn en() -> crate::session_locale::SessionLocale {
-    crate::session_locale::SessionLocale::of(devpit_core::locale::Locale::En)
-}
 fn host(environment: &str) -> HostRow {
     HostRow {
         id: "host_1".to_owned(),
@@ -54,17 +51,21 @@ fn a_start_on_production_needs_the_person_s_yes() {
 /// there.
 #[test]
 fn a_session_on_a_host_is_told_where_it_runs_and_production_s_rules() {
-    let on_prod = briefed_for(&host("production"), "/srv/site", "Fix the invoice total.");
+    let on_prod = preamble_on(&host("production"), "/srv/site");
     assert!(
         on_prod.starts_with("## This session runs on production"),
         "{on_prod}"
     );
     assert!(on_prod.contains("web prod"), "{on_prod}");
     assert!(on_prod.contains("reversible"), "{on_prod}");
-    assert!(on_prod.ends_with("Fix the invoice total."), "{on_prod}");
+    assert!(
+        on_prod.contains("without the person's explicit yes in this session"),
+        "{on_prod}"
+    );
 
-    let on_staging = briefed_for(&host("staging"), "~/site", "Fix it.");
+    let on_staging = preamble_on(&host("staging"), "~/site");
     assert!(!on_staging.contains("production"), "{on_staging}");
+    assert!(on_staging.starts_with("## Where you run"), "{on_staging}");
     assert!(on_staging.contains("~/site"), "{on_staging}");
     assert!(on_staging.contains("devpit's tools"), "{on_staging}");
 }
@@ -262,7 +263,6 @@ fn a_start_on_a_host_is_planned_with_the_production_gate_and_brief() {
     };
     let plan = |host, confirmed| {
         planned(
-            en(),
             &store,
             dir.path(),
             &project,
@@ -289,6 +289,104 @@ fn a_start_on_a_host_is_planned_with_the_production_gate_and_brief() {
     );
 }
 
+/// The production gate never gives way to the rules or the task: with a
+/// long path and rules that fill the brief, the start is refused rather
+/// than started with the gate cut — and when they fit beside it, the gate
+/// goes whole and the task is what gives up its tail, marked.
+#[test]
+fn a_start_on_production_keeps_its_gate_whatever_the_rules() {
+    let dir = tempfile::tempdir().expect("dir");
+    let store = Store::open(&dir.path().join("state.db")).expect("open");
+    let project_id = store.add_project(dir.path(), None).expect("project");
+    store.save_host(&host("production")).expect("host");
+    // hosts.rs holds a path up to 1 024 bytes: five components of 199 get
+    // there, and each lands in the preamble twice.
+    let deep = format!(
+        "/{}",
+        (0..5)
+            .map(|_| "d".repeat(199))
+            .collect::<Vec<_>>()
+            .join("/")
+    );
+    store.link_host(&project_id, "host_1", &deep).expect("link");
+    let mut project = site(&dir);
+    project.id = project_id;
+    std::fs::create_dir_all(dir.path().join("context")).expect("context");
+    let held = "- This rule says RULES-END-MARK and stays in the file.\n";
+    let said = |rules: usize| {
+        std::fs::write(
+            dir.path().join("context/preferences.md"),
+            format!(
+                "## Rules for sessions\n\n{}\n## Rules for sessions: site\n\n{}",
+                held.repeat(rules),
+                held.repeat(rules)
+            ),
+        )
+        .expect("prefs");
+    };
+    fn asked<'a>(prompt: &'a str) -> Asked<'a> {
+        Asked {
+            host: "web prod",
+            prompt,
+            name: Some("fix-it"),
+            model: None,
+            card: None,
+            confirmed: true,
+        }
+    }
+    let long = "z".repeat(7_500);
+    // Twice 52 sections of rules: room for them is gone once the preamble
+    // of a thousand-character path takes its share.
+    said(52);
+    match planned(
+        &store,
+        dir.path(),
+        &project,
+        "claude",
+        "claude",
+        &asked(&long),
+    ) {
+        Err(why) => assert!(why.contains("shorten"), "{why}"),
+        Ok(plan) => {
+            assert!(
+                plan.line.contains("Nothing destructive"),
+                "the production gate was cut: {}",
+                plan.line
+            );
+            // The line is shell-quoted, apostrophes included: the phrase is
+            // checked without one.
+            assert!(
+                plan.line.contains("explicit yes in this session"),
+                "the production gate was cut: {}",
+                plan.line
+            );
+        }
+    }
+    // When they fit beside it, the gate goes whole and the task gives way.
+    said(30);
+    let plan = planned(
+        &store,
+        dir.path(),
+        &project,
+        "claude",
+        "claude",
+        &asked(&long),
+    )
+    .expect("planned");
+    assert!(plan.line.contains("Nothing destructive"), "{}", plan.line);
+    assert!(
+        plan.line.contains("explicit yes in this session"),
+        "{}",
+        plan.line
+    );
+    assert!(
+        plan.line.contains("z…"),
+        "the task is not cut and marked: {}",
+        plan.line
+    );
+    assert!(plan.line.contains("RULES-END-MARK"), "{}", plan.line);
+}
+
 /// A start on a host whose rules no brief holds is refused: the host cannot
 /// read the preferences they live in.
 #[test]
@@ -307,7 +405,6 @@ fn a_start_on_a_host_with_rules_no_brief_holds_is_refused() {
     )
     .expect("prefs");
     let refused = planned(
-        en(),
         &store,
         dir.path(),
         &project,
@@ -324,6 +421,56 @@ fn a_start_on_a_host_with_rules_no_brief_holds_is_refused() {
     )
     .expect_err("planned");
     assert!(refused.contains("shorten"), "{refused}");
+    // The refusal says the numbers: what the rules are and the room left
+    // once the host's own preamble — and the paragraph after it — took its
+    // share. LONGEST_BRIEF and LEAST_PROMPT are the brief's, held in
+    // orchestrator_notes.
+    let preamble = preamble_on(
+        &HostRow {
+            name: "staging".to_owned(),
+            environment: "staging".to_owned(),
+            ..host("staging")
+        },
+        "~/site",
+    );
+    let room = crate::orchestrator_notes::LONGEST_BRIEF
+        - crate::orchestrator_notes::LEAST_PROMPT
+        - (preamble.chars().count() + 2);
+    let sizes: Vec<usize> = refused
+        .split(|one: char| !one.is_ascii_digit())
+        .filter(|run| !run.is_empty())
+        .filter_map(|run| run.parse().ok())
+        .collect();
+    assert!(sizes.contains(&room), "{refused}");
+    assert!(
+        sizes.iter().any(|size| *size > room),
+        "how much the rules are is not said: {refused}"
+    );
+    // Rules past the whole ceiling alone refuse it the same: never a cut.
+    std::fs::write(
+        dir.path().join("context/preferences.md"),
+        format!(
+            "## Rules for sessions: site\n\n{}",
+            "- Hold the line, wherever the brief ends.\n".repeat(210)
+        ),
+    )
+    .expect("prefs");
+    planned(
+        &store,
+        dir.path(),
+        &project,
+        "claude",
+        "claude",
+        &Asked {
+            host: "staging",
+            prompt: "Fix the total.",
+            name: Some("fix-it"),
+            model: None,
+            card: None,
+            confirmed: false,
+        },
+    )
+    .expect_err("refused alone");
 }
 
 /// A project on no host is listed as before: no hosts to add.
@@ -352,16 +499,8 @@ fn an_empty_brief_starts_nothing_on_a_host() {
         confirmed: false,
     };
 
-    let refused = planned(
-        en(),
-        &store,
-        dir.path(),
-        &project,
-        "claude",
-        "claude",
-        &asked,
-    )
-    .expect_err("planned");
+    let refused =
+        planned(&store, dir.path(), &project, "claude", "claude", &asked).expect_err("planned");
 
     assert!(refused.contains("brief"), "{refused}");
 }

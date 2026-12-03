@@ -200,57 +200,59 @@ fn names(label: &str, project: ProjectName) -> bool {
     one(label) || label.split(',').any(one)
 }
 
-/// The bodies of the sections whose heading `wanted` takes, each up to the
-/// next heading, the empty ones left out.
-fn sections_in(text: &str, wanted: impl Fn(&str) -> bool) -> Vec<String> {
-    let mut found: Vec<Vec<&str>> = Vec::new();
+/// The first section under `## Rules for sessions`, its heading as the file
+/// writes it and its body whole, when there is one with a body.
+fn general_in(text: &str) -> Option<(String, String)> {
+    let mut lines = text
+        .lines()
+        .skip_while(|line| rules_heading(line) != Some(None));
+    let heading = lines.next()?.trim().to_owned();
+    let body = lines
+        .take_while(|line| !is_heading(line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let body = body.trim();
+    (!body.is_empty()).then(|| (heading, body.to_owned()))
+}
+
+/// The person's standing rules for every session the orchestrator starts:
+/// the body of the first `## Rules for sessions` section in its
+/// preferences, whole — a cut rule is a rule the session does not know it
+/// lost. Nothing, when there is none. For the tests, and the other
+/// modules' tests: the brief itself reads through [`general_in`].
+#[cfg(test)]
+pub(crate) fn rules_in(text: &str) -> Option<String> {
+    general_in(text).map(|(_, body)| body)
+}
+
+/// Every `## Rules for sessions: <label>` section whose label names the
+/// project, each heading as the file writes it and each body whole.
+fn project_in(text: &str, project: ProjectName) -> Vec<(String, String)> {
+    let mut found: Vec<(String, Vec<&str>)> = Vec::new();
     let mut inside = false;
     for line in text.lines() {
         if is_heading(line) {
-            inside = wanted(line);
+            inside = matches!(rules_heading(line), Some(Some(label)) if names(label, project));
             if inside {
-                found.push(Vec::new());
+                found.push((line.trim().to_owned(), Vec::new()));
             }
         } else if inside {
-            if let Some(body) = found.last_mut() {
+            if let Some((_, body)) = found.last_mut() {
                 body.push(line);
             }
         }
     }
     found
         .into_iter()
-        .map(|body| body.join("\n").trim().to_owned())
-        .filter(|body| !body.is_empty())
-        .map(|body| body.chars().take(LONGEST).collect())
+        .filter_map(|(heading, body)| {
+            let body = body.join("\n").trim().to_owned();
+            (!body.is_empty()).then_some((heading, body))
+        })
         .collect()
 }
 
-/// The person's standing rules for every session the orchestrator starts:
-/// the section under `## Rules for sessions` in its preferences, up to the
-/// next heading. Nothing, when there is none.
-pub(crate) fn rules_in(text: &str) -> Option<String> {
-    let mut lines = text
-        .lines()
-        .skip_while(|line| rules_heading(line) != Some(None));
-    lines.next()?;
-    let body: Vec<&str> = lines.take_while(|line| !is_heading(line)).collect();
-    let body = body.join("\n");
-    let body = body.trim();
-    (!body.is_empty()).then(|| body.chars().take(LONGEST).collect())
-}
-
-/// One project's own rules: every `## Rules for sessions: <label>` section
-/// whose label names it, one after the other.
-fn project_rules_in(text: &str, project: ProjectName) -> Option<String> {
-    let bodies = sections_in(
-        text,
-        |heading| matches!(rules_heading(heading), Some(Some(label)) if names(label, project)),
-    );
-    (!bodies.is_empty()).then(|| bodies.join("\n\n"))
-}
-
 /// The longest brief a session is started with, rules included.
-const LONGEST_BRIEF: usize = 8000;
+pub(crate) const LONGEST_BRIEF: usize = 8000;
 
 /// Whom a session reports to: the orchestrator's own name, which outlives a
 /// restart of its chat where the one the CLI makes up does not.
@@ -285,130 +287,194 @@ pub(crate) fn briefed(
     by_bus: bool,
 ) -> String {
     // A session here can read the file its rules live in; only one on a
-    // host cannot, and only that one is refused them.
-    briefed_with(
-        locale,
-        folder,
-        prompt,
-        project,
-        report_to(locale, folder, by_bus),
-        false,
-    )
-    .expect("a session here is pointed at its rules, never refused them")
-}
-
-/// [`briefed`] for a session on a host, which nothing of devpit's reaches:
-/// the person's rules, and no way of reporting back it could not use — or
-/// nothing, with why, when the rules cannot go in a brief: a host cannot
-/// read them where they live, so they have to be shortened there.
-pub(crate) fn briefed_on_host(
-    locale: SessionLocale,
-    folder: &Path,
-    prompt: &str,
-    project: Option<ProjectName>,
-) -> Result<String, String> {
-    briefed_with(locale, folder, prompt, project, None, true)
-}
-
-/// The address and the rules are made room for first and never cut: past the
-/// ceiling the prompt gives up its tail, marked with "…", and rules that
-/// would leave it less than its share go out as where they are, for the
-/// session to read before anything else. A session on a host, which cannot
-/// read them there, is refused instead. The address's heading is the
-/// session's language; "Rules for sessions" is the one the parser reads and
-/// stays as written in every language.
-fn briefed_with(
-    locale: SessionLocale,
-    folder: &Path,
-    prompt: &str,
-    project: Option<ProjectName>,
-    report: Option<String>,
-    on_host: bool,
-) -> Result<String, String> {
-    if prompt.trim().is_empty() {
-        return Ok(prompt.to_owned());
-    }
-    let preferences_file = log_file(folder, "preferences");
-    let preferences = preferences_file
-        .as_deref()
-        .and_then(|file| std::fs::read_to_string(file).ok())
-        .unwrap_or_default();
-    let address = report.map(|line| {
+    // host cannot, and only that one is refused them — so what comes out
+    // of the reading is blocks to carry, never a refusal.
+    let file = folder.join("context").join("preferences.md");
+    let read = std::fs::read_to_string(&file).unwrap_or_default();
+    let address = report_to(locale, folder, by_bus).map(|line| {
         format!(
             "\n\n## {}\n\n{line}",
             t_for(locale.locale(), "brief.reportingBack", &[])
         )
     });
-    let rules = [
-        rules_in(&preferences).map(|body| format!("\n\n## Rules for sessions\n\n{body}")),
-        project
-            .and_then(|one| project_rules_in(&preferences, one))
-            .map(|body| {
-                format!(
-                    "\n\n## Rules for sessions: {}\n\n{body}",
-                    project.map_or("", |one| one.name)
-                )
-            }),
-    ];
-    let held = |block: &Option<String>| block.as_ref().map_or(0, |one| one.chars().count());
-    let blocks: Vec<String> =
-        if held(&address) + rules.iter().map(held).sum::<usize>() > LONGEST_BRIEF - LEAST_PROMPT {
-            if on_host {
-                return Err(format!(
-                    "the rules for sessions take {} characters and a brief has room for {}: \
-                     shorten them in context/preferences.md",
-                    rules.iter().map(held).sum::<usize>(),
-                    LONGEST_BRIEF - LEAST_PROMPT
-                ));
-            }
-            // The rules stay whole where they are: one cut to fit is a rule
-            // the session does not know it has.
-            let file = preferences_file.expect("\"preferences\" is one of the logs");
-            address
-                .into_iter()
-                .chain([where_the_rules_are(locale, &file, project)])
-                .collect()
-        } else {
-            address
-                .into_iter()
-                .chain(rules.into_iter().flatten())
-                .collect()
-        };
-    if blocks.is_empty() {
-        return Ok(prompt.to_owned());
-    }
-    let room = LONGEST_BRIEF - blocks.iter().map(|one| one.chars().count()).sum::<usize>();
-    let prompt = prompt.trim_end();
-    let mut brief = match prompt.chars().count() > room {
-        true => prompt.chars().take(room - 1).chain(['…']).collect(),
-        false => prompt.to_owned(),
+    let held = address.as_ref().map_or(0, |one| one.chars().count());
+    let blocks = match carried(&read, project, held) {
+        Carried::Whole(blocks) => blocks,
+        // The rules stay whole where they are: one cut to fit is a rule
+        // the session does not know it has.
+        Carried::TooBig { headings, .. } => vec![where_the_rules_are(locale, &file, &headings)],
     };
+    brief_from(prompt, None, address.into_iter().chain(blocks).collect())
+}
+
+/// [`briefed`] for a session on a host, which nothing of devpit's reaches:
+/// `preamble` — what it is told first of where it runs, production's rules
+/// among it, carried whole — the person's rules, and no way of reporting
+/// back it could not use. Rules that would leave the task less than its
+/// floor refuse the start: a host cannot read them where they live, so
+/// being pointed at them is no use. The preamble and the refusal are
+/// devpit's own words, in English; the rules go as the file holds them.
+pub(crate) fn briefed_on_host(
+    folder: &Path,
+    preamble: &str,
+    prompt: &str,
+    project: Option<ProjectName>,
+) -> Result<String, String> {
+    let file = folder.join("context").join("preferences.md");
+    let read = std::fs::read_to_string(&file).unwrap_or_default();
+    // The paragraph between the preamble and the task is held like the
+    // preamble: it leaves with the rules' share, not the task's. An empty
+    // preamble carries no paragraph.
+    let held = if preamble.is_empty() {
+        0
+    } else {
+        preamble.chars().count() + "\n\n".chars().count()
+    };
+    match carried(&read, project, held) {
+        Carried::Whole(blocks) => Ok(brief_from(prompt.trim(), Some(preamble), blocks)),
+        Carried::TooBig { rules, room, .. } => Err(format!(
+            "the rules for sessions take {rules} characters and a brief on this host has room \
+             for {room} of them: shorten them in context/preferences.md"
+        )),
+    }
+}
+
+/// What the rules read for a session come to, beside the blocks that never
+/// give way — the address here, a host's preamble. The refusal is not a
+/// variant on purpose: only a session on a host is refused its rules, and
+/// only [`briefed_on_host`] reads `TooBig` as one; a session here is
+/// pointed at where they are instead.
+enum Carried {
+    /// The rules blocks, whole: they left the task [`LEAST_PROMPT`] of the
+    /// ceiling.
+    Whole(Vec<String>),
+    /// How much the rules are, how much room is left beside the blocks that
+    /// never give way, and the headings as the file writes them.
+    TooBig {
+        rules: usize,
+        room: usize,
+        headings: Vec<String>,
+    },
+}
+
+/// Reads the rules once and fits them: [`Carried`]. The brief's own
+/// headings are the canonical ones whatever the file wrote — only the
+/// pointer to the file cites the file's lines, for those are the lines the
+/// session will look for.
+fn carried(read: &str, project: Option<ProjectName>, held: usize) -> Carried {
+    let general = general_in(read);
+    let own = project.map_or_else(Vec::new, |one| project_in(read, one));
+    let blocks: Vec<String> = general
+        .iter()
+        .map(|(_, body)| format!("\n\n## Rules for sessions\n\n{body}"))
+        .chain(project.filter(|_| !own.is_empty()).map(|one| {
+            format!(
+                "\n\n## Rules for sessions: {}\n\n{}",
+                one.name,
+                own.iter()
+                    .map(|(_, body)| body.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            )
+        }))
+        .collect();
+    let rules = blocks.iter().map(|one| one.chars().count()).sum::<usize>();
+    if held + rules > LONGEST_BRIEF - LEAST_PROMPT {
+        // Two sections may share one heading line; the pointer cites the
+        // line once.
+        let mut headings: Vec<String> = Vec::new();
+        for (heading, _) in general.iter().chain(own.iter()) {
+            if !headings.contains(heading) {
+                headings.push(heading.clone());
+            }
+        }
+        return Carried::TooBig {
+            rules,
+            room: (LONGEST_BRIEF - LEAST_PROMPT).saturating_sub(held),
+            headings,
+        };
+    }
+    Carried::Whole(blocks)
+}
+
+/// The task between what never gives way: `preamble` before it — a host's
+/// own telling of where the session runs — and the blocks after it, each
+/// carrying its own "\n\n". Past the room they leave, the task gives up its
+/// tail, marked with "…"; it is the only part that gives way.
+fn brief_from(prompt: &str, preamble: Option<&str>, blocks: Vec<String>) -> String {
+    if preamble.is_none() && blocks.is_empty() {
+        // Nothing to carry: the prompt goes as it is, rather than trimmed.
+        return under_the_ceiling(prompt.to_owned());
+    }
+    if prompt.trim().is_empty() && preamble.is_none_or(|one| one.trim().is_empty()) {
+        return under_the_ceiling(prompt.to_owned());
+    }
+    let preamble = preamble.filter(|one| !one.is_empty());
+    let held = preamble.map_or(0, |one| one.chars().count())
+        + blocks.iter().map(|one| one.chars().count()).sum::<usize>();
+    let task = prompt.trim_end();
+    // The paragraph between the preamble and the task is held too: it comes
+    // out of the task's room, so the whole lands on the ceiling exactly.
+    let room = LONGEST_BRIEF.saturating_sub(held).saturating_sub(
+        if preamble.is_some() && !task.is_empty() {
+            "\n\n".chars().count()
+        } else {
+            0
+        },
+    );
+    let mut brief = String::new();
+    if let Some(preamble) = preamble {
+        brief.push_str(preamble);
+    }
+    if task.chars().count() > room {
+        if !brief.is_empty() {
+            brief.push_str("\n\n");
+        }
+        brief.extend(task.chars().take(room.saturating_sub(1)));
+        brief.push('…');
+    } else if !task.is_empty() {
+        if !brief.is_empty() {
+            brief.push_str("\n\n");
+        }
+        brief.push_str(task);
+    }
     brief.extend(blocks);
-    Ok(brief)
+    under_the_ceiling(brief)
+}
+
+/// A brief never passes its ceiling: what cannot fit is cut and marked, as
+/// a task's tail is. The belt behind every budget above — it holds only
+/// when what must go whole is itself past the ceiling, a path longer than
+/// any filesystem gives.
+fn under_the_ceiling(brief: String) -> String {
+    if brief.chars().count() <= LONGEST_BRIEF {
+        return brief;
+    }
+    brief.chars().take(LONGEST_BRIEF - 1).chain(['…']).collect()
 }
 
 /// What a brief says in place of rules that do not fit in it: where they
 /// are, for the session to read before anything else it does. The headings
-/// it names are the ones the parser reads, as written in every language.
-fn where_the_rules_are(locale: SessionLocale, file: &Path, project: Option<ProjectName>) -> String {
+/// it cites are the ones the parser matched, as the file writes them — a
+/// session sent looking for a heading that is not there finds nothing.
+fn where_the_rules_are(locale: SessionLocale, file: &Path, headings: &[String]) -> String {
     let at = file.display().to_string();
-    let own = project.map_or(String::new(), |one| {
-        t_for(
-            locale.locale(),
-            "brief.rulesInFileProject",
-            &[("project", one.name)],
-        )
-    });
+    let cited = headings
+        .iter()
+        .map(|heading| format!("`{heading}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
     let said = t_for(
         locale.locale(),
         "brief.rulesInFile",
-        &[("file", &at), ("own", &own)],
+        &[("file", &at), ("headings", &cited)],
     );
     format!("\n\n## Rules for sessions\n\n{said}")
 }
 
-/// What of the prompt a brief keeps, however long the rules after it.
-const LEAST_PROMPT: usize = 1000;
+/// What of the task a brief keeps, however long the rules — or a host's
+/// preamble — after it.
+pub(crate) const LEAST_PROMPT: usize = 1000;
 
 #[cfg(test)]
 #[path = "orchestrator_notes_tests.rs"]

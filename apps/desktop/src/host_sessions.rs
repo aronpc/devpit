@@ -10,8 +10,6 @@ use devpit_core::{HostRow, Store};
 use devpit_rpc::{ErrorCode, RpcError};
 use serde_json::{json, Value};
 
-use crate::session_locale::SessionLocale;
-
 /// What a session on production is told first.
 const PRODUCTION_RULES: &str = "## This session runs on production\n\nYou are on {host}, a production host, in {path}. Make the smallest change that does the work, and a reversible one. Read before you write. Say what you will do before you do it. Nothing destructive — deleting data, a migration, restarting or stopping a service, a force push, changing access — without the person's explicit yes in this session.";
 
@@ -34,23 +32,22 @@ pub(crate) fn production_refusal(host: &HostRow, confirmed: bool) -> Option<Stri
     })
 }
 
-/// The brief a session on `host` starts with: production's rules first, then
-/// where it runs, then the orchestrator's own.
-pub(crate) fn briefed_for(host: &HostRow, path: &str, prompt: &str) -> String {
+/// What a session on `host` is told first: production's rules when it is
+/// one, then where it runs. A brief carries it whole — the task gives way
+/// to it, never it to the task.
+fn preamble_on(host: &HostRow, path: &str) -> String {
     let filled = |text: &str| {
         text.replace("{host}", &host.name)
             .replace("{path}", path)
             .replace("{environment}", label_of(host))
     };
-    let mut brief = String::new();
+    let mut preamble = String::new();
     if on_production(host) {
-        brief.push_str(&filled(PRODUCTION_RULES));
-        brief.push_str("\n\n");
+        preamble.push_str(&filled(PRODUCTION_RULES));
+        preamble.push_str("\n\n");
     }
-    brief.push_str(&filled(ON_HOST));
-    brief.push_str("\n\n");
-    brief.push_str(prompt.trim());
-    brief
+    preamble.push_str(&filled(ON_HOST));
+    preamble
 }
 
 /// The line typed at the host's shell to start `cli` as `name` with `prompt`:
@@ -124,10 +121,8 @@ pub(crate) struct Planned {
 
 /// Plans a start on a host the project is linked to, for the orchestrator in
 /// `here_root` speaking as `profile`, running `runs_as`'s CLI: refused on
-/// production without the person's yes, and briefed for where it runs, in the
-/// language of the session being started.
+/// production without the person's yes, and briefed for where it runs.
 pub(crate) fn planned(
-    locale: SessionLocale,
     store: &Store,
     here_root: &std::path::Path,
     project: &devpit_rpc::Project,
@@ -144,9 +139,9 @@ pub(crate) fn planned(
     }
     let name = crate::opening::session_name(project, asked.name, profile);
     let brief = crate::orchestrator_notes::briefed_on_host(
-        locale,
         here_root,
-        &briefed_for(&host, &path, asked.prompt),
+        &preamble_on(&host, &path),
+        asked.prompt,
         Some(crate::orchestrator_notes::ProjectName {
             id: &project.id,
             name: &project.name,
@@ -170,7 +165,6 @@ pub(crate) fn planned(
 /// Starts a session on a host the project is linked to: [`planned`], then a
 /// tab there, the line typed at its shell, and the session kept.
 pub(crate) fn started(
-    locale: SessionLocale,
     app: &tauri::AppHandle,
     here: &devpit_rpc::Project,
     project: &devpit_rpc::Project,
@@ -186,7 +180,7 @@ pub(crate) fn started(
         path,
         name,
         line,
-    } = planned(locale, &store, root, project, profile, runs_as, asked)?;
+    } = planned(&store, root, project, profile, runs_as, asked)?;
     let opened = crate::host_panes::opened_tab(app, &project.id, &host.id).map_err(said)?;
     let target = crate::pane_io::target_of(&project.id, &opened.pane_id).map_err(said)?;
     let _ = crate::pane_io::settled(&target);

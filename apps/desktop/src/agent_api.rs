@@ -814,10 +814,7 @@ fn respond_in(
                 let card = on_board(&board, &card_id)?;
                 name = name.or_else(|| Some(crate::handing::session_name(&card.title, &card_id)));
             }
-            // The session's language, of the moment it is started.
-            let locale = crate::session_locale::SessionLocale::capture();
             let started = crate::host_sessions::started(
-                locale,
                 app,
                 here,
                 project,
