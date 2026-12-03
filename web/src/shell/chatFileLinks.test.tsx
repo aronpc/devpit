@@ -33,6 +33,17 @@ const answers = {
   byProjectPath: {} as Record<string, FileContents>,
   refused: {} as Record<string, string>,
 }
+/* Reads the test holds back, so a click can land while the answer is on its
+   way: the panel then has a response for one path and a pending read for
+   another. */
+const held = new Map<string, (() => void)[]>()
+const hold = (path: string): void => {
+  held.set(path, [])
+}
+const letGo = (path: string): void => {
+  for (const done of held.get(path) ?? []) done()
+  held.delete(path)
+}
 const took = { pathRead: [] as string[][], fileRead: [] as unknown[][], fileWrite: [] as unknown[][], mediaOpen: [] as unknown[][] }
 vi.mock('./live', () => ({
   ask: async (call: () => unknown): Promise<unknown> => call(),
@@ -41,9 +52,11 @@ vi.mock('./live', () => ({
     pathRead: (path: string) => (took.pathRead.push([path]), { data: answers.byFullPath[path] ?? null, error: null, loading: false }),
     fileRead: (projectId: string, worktreeId: string | null, path: string) => {
       took.fileRead.push([projectId, worktreeId, path])
-      return path in answers.refused
+      const answer = path in answers.refused
         ? { data: null, error: answers.refused[path], loading: false }
         : { data: answers.byProjectPath[path] ?? null, error: null, loading: false }
+      const waiting = held.get(path)
+      return waiting === undefined ? answer : new Promise((done) => waiting.push(() => done(answer)))
     },
     fileWrite: (...args: unknown[]) => (took.fileWrite.push(args), { data: { readAt: 2 }, error: null, loading: false }),
     mediaOpen: (projectId: string | null, path: string) => (took.mediaOpen.push([projectId, path]), { data: 'tok1', error: null, loading: false }),
@@ -52,6 +65,7 @@ vi.mock('./live', () => ({
 
 beforeEach(() => {
   opened.length = 0
+  held.clear()
   for (const one of Object.values(took)) one.length = 0
   for (const list of [answers.byFullPath, answers.byProjectPath, answers.refused]) {
     for (const key of Object.keys(list)) delete list[key]
@@ -182,12 +196,12 @@ describe('an artifact the read found in a linked project', () => {
     answers.byFullPath[`${ARTIFACT}/docs/notes.txt`] = contents(`${ARTIFACT}/docs/notes.txt`, { text: 'the artifact', kind: 'text' })
     inPane(<Beside message={answer('Saved `docs/notes.txt`.')} folder="/w/orch" />)
     fireEvent.click(screen.getByRole('button', { name: 'docs/notes.txt' }))
-    /* Still the same tick: the read has not answered, so the only path around
-       is the one that was asked for. */
-    fireEvent.click(screen.getByRole('button', { name: 'Open as a tab' }))
+    /* Still the same tick: the read has not answered, so there is no answer
+       to open a tab by and no button to open one with. */
+    expect(screen.queryByRole('button', { name: 'Open as a tab' })).toBeNull()
     expect(opened).toEqual([])
     await waitFor(() => expect(took.fileRead).toEqual([['orch', null, 'docs/notes.txt']]))
-    fireEvent.click(screen.getByRole('button', { name: 'Open as a tab' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open as a tab' }))
     const tab = opened.at(-1)!.tab
     expect(tab.path).toBe(`${ARTIFACT}/docs/notes.txt`)
     cleanup()
@@ -223,6 +237,52 @@ describe('an artifact the read found in a linked project', () => {
     inPane(<FilePane tab={{ ...tab, kind: 'file' } as never} />)
     await waitFor(() => expect(took.mediaOpen).toEqual([[null, `${ARTIFACT}/video/clip.mp4`]]))
   })
+
+  it("#5761 opens a relative link in a linked artifact's tab beside the document, read-only, never the orchestrator's homonym", async () => {
+    shell.project = ORCHESTRATOR
+    answers.byProjectPath['docs/a.md'] = contents(`${ARTIFACT}/docs/a.md`, { text: 'See [b](./b.md).' })
+    answers.byFullPath[`${ARTIFACT}/docs/a.md`] = contents(`${ARTIFACT}/docs/a.md`, { text: 'See [b](./b.md).' })
+    answers.byFullPath[`${ARTIFACT}/docs/b.md`] = contents(`${ARTIFACT}/docs/b.md`, { text: 'the neighbor', kind: 'text' })
+    inPane(<Beside message={answer('Open [a](docs/a.md).')} folder="/w/orch" />)
+    fireEvent.click(screen.getByRole('button', { name: 'a' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open as a tab' }))
+    const tab = opened.at(-1)!.tab
+    expect(tab.path).toBe(`${ARTIFACT}/docs/a.md`)
+    cleanup()
+    inPane(<FilePane tab={{ ...tab, kind: 'file' } as never} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'b' }))
+    expect(opened.at(-1)!.tab).toEqual({ id: `file:${ARTIFACT}/docs/b.md`, path: `${ARTIFACT}/docs/b.md` })
+    cleanup()
+    inPane(<FilePane tab={{ ...opened.at(-1)!.tab, kind: 'file' } as never} />)
+    const field = (await screen.findByRole('textbox')) as HTMLTextAreaElement
+    expect(field.value).toBe('the neighbor')
+    expect(field.readOnly).toBe(true)
+    expect(took.pathRead).toEqual([[`${ARTIFACT}/docs/a.md`], [`${ARTIFACT}/docs/b.md`]])
+    expect(took.fileRead).toEqual([['orch', null, 'docs/a.md']])
+    expect(took.fileWrite).toEqual([])
+  })
+})
+
+describe('the peek asked for a second file', () => {
+  it('#5760 opens no tab of the file read before it while the second read is out, then the tab of what that read returned', async () => {
+    shell.project = ORCHESTRATOR
+    answers.byProjectPath['docs/a.md'] = contents('docs/a.md', { text: 'A' })
+    answers.byProjectPath['docs/b.md'] = contents(`${ARTIFACT}/docs/b.md`, { text: 'B' })
+    hold('docs/b.md')
+    inPane(<Beside message={answer('Open [a](docs/a.md) and [b](docs/b.md).')} folder="/w/orch" />)
+    fireEvent.click(screen.getByRole('button', { name: 'a' }))
+    await screen.findByRole('button', { name: 'Open as a tab' })
+    fireEvent.click(screen.getByRole('button', { name: 'b' }))
+    /* The second read is held: what the panel shows belongs to the path asked
+       for now, so there is no tab of the file before it and nothing to write. */
+    await waitFor(() => expect(took.fileRead).toEqual([['orch', null, 'docs/a.md'], ['orch', null, 'docs/b.md']]))
+    expect(screen.queryByRole('button', { name: 'Open as a tab' })).toBeNull()
+    expect(opened).toEqual([])
+    expect(took.fileWrite).toEqual([])
+    letGo('docs/b.md')
+    fireEvent.click(await screen.findByRole('button', { name: 'Open as a tab' }))
+    expect(opened.at(-1)!.tab.path).toBe(`${ARTIFACT}/docs/b.md`)
+  })
 })
 
 describe("a markdown tab's preview", () => {
@@ -245,5 +305,14 @@ describe('the error a read comes back with', () => {
     expect(note.textContent).toContain('/w/orch/docs/nowhere.md')
     expect(note.textContent).toContain(`${ARTIFACT}/docs/nowhere.md`)
     expect(took.pathRead).toEqual([])
+  })
+
+  it('#5762 leaves no open-as-a-tab button once the read comes back refused', async () => {
+    shell.project = ORCHESTRATOR
+    answers.refused['docs/nowhere.md'] = 'docs/nowhere.md was not found in this project or in the linked ones'
+    inPane(<Beside message={answer('See `docs/nowhere.md`.')} folder="/w/orch" />)
+    fireEvent.click(screen.getByRole('button', { name: 'docs/nowhere.md' }))
+    await screen.findByText(/was not found/)
+    expect(screen.queryByRole('button', { name: 'Open as a tab' })).toBeNull()
   })
 })

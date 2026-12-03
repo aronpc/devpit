@@ -53,10 +53,7 @@ export function DocPeek({ path, onOpen, onClose }: { path: string; onOpen: (path
     window.addEventListener('pointerup', up)
   }
 
-  /* No tab before the reading answers: the tab goes by the path it returns,
-     and until then the only path around is the one that was asked for. */
   const openTab = (): void => {
-    if (!file.file) return
     show('file', { id: `file:${openAt}`, path: openAt, title: name })
     onClose()
   }
@@ -76,14 +73,18 @@ export function DocPeek({ path, onOpen, onClose }: { path: string; onOpen: (path
         <span className="peek__name" title={path}>
           {name}
         </span>
-        <button
-          className="sq26"
-          title={t('workspace.peek.openTab')}
-          aria-label={t('workspace.peek.openTab')}
-          onClick={openTab}
-        >
-          <Icon size="s"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></Icon>
-        </button>
+        {/* No tab before the reading answers: the tab goes by the path it
+           returns, and until then the only path around is the one asked for. */}
+        {file.file && (
+          <button
+            className="sq26"
+            title={t('workspace.peek.openTab')}
+            aria-label={t('workspace.peek.openTab')}
+            onClick={openTab}
+          >
+            <Icon size="s"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></Icon>
+          </button>
+        )}
         <button className="sq26" title={t('workspace.peek.closeTitle')} aria-label={t('workspace.peek.close')} onClick={onClose}>
           <Icon size="s"><path d="M18 6 6 18M6 6l12 12" /></Icon>
         </button>

@@ -124,7 +124,10 @@ export function FilePane({ tab }: { tab: Tab }): React.JSX.Element {
 
         {kind === 'pdf' && edit.file?.dataUrl && <PdfView dataUrl={edit.file.dataUrl} fullPath={edit.file.fullPath} name={name} />}
 
-        {kind === 'markdown' && preview && <Markdown source={edit.text} />}
+        {/* A document read by its full path — an artifact of a project linked
+            to this one — opens its links beside it, by that path; a project
+            file's preview keeps opening them as the project's own paths. */}
+        {kind === 'markdown' && preview && <Markdown source={edit.text} path={path?.startsWith('/') ? path : undefined} />}
 
         {editing && (
           <Code

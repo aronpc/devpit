@@ -30,6 +30,18 @@ export function useFile(path: string | null): Editing {
   const [saving, setSaving] = useState(false)
   const [clash, setClash] = useState<string | null>(null)
 
+  /* What is kept belongs to the path it was read for: a new path starts from
+     nothing, or the answer about the file asked for before it stands in for
+     this one's — a tab opened in that gap goes by the old file. */
+  const [asked, setAsked] = useState(path)
+  if (asked !== path) {
+    setAsked(path)
+    setFile(null)
+    setText('')
+    setError(null)
+    setClash(null)
+  }
+
   /* Only the latest read lands: a slow read of the file open a moment ago
      must not fill the one open now. */
   const reading = useRef(0)

@@ -50,7 +50,7 @@ export function Markdown({
   const opener = useCallback(
     (here: string) => {
       if (opens) return opens(here)
-      /* No `opens` is a tab's preview: normalized, so `./b.md` and `b.md` open the same tab. */
+      /* Normalized because `./b.md` and `b.md` are one file, and one file is one tab. */
       const at = resolved(path ?? '', here)
       show('file', { id: `file:${at}`, path: at })
     },
