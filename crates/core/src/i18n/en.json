@@ -48,6 +48,8 @@
   "brief.reportingBack": "Reporting back",
   "brief.reportSendMessage": "The orchestrator that started you is `{name}`: SendMessage to that name to report back. It keeps the name when its chat restarts.",
   "brief.reportBus": "The orchestrator that started you is `{name}`: message it with devpit_session_message, `to` left out, to report back. It keeps the name when its chat restarts.",
+  "brief.rulesInFile": "The rules for this session did not fit in this brief: before anything else, read `{file}` and follow the rules under `## Rules for sessions`{own}.",
+  "brief.rulesInFileProject": " and under `## Rules for sessions: {project}`",
   "briefing.running": {
     "one": "{count} running",
     "other": "{count} running"

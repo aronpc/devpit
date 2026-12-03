@@ -63,7 +63,10 @@ fn the_rules_for_sessions_go_with_every_brief() {
     assert!(cut.ends_with("- Write commit messages in English."));
     // Nothing to add, a long prompt goes as it is rather than being refused.
     let bare = tempfile::tempdir().expect("bare");
-    assert_eq!(super::briefed_on_host(en(), bare.path(), &long, None), long);
+    assert_eq!(
+        super::briefed_on_host(en(), bare.path(), &long, None).expect("briefed"),
+        long
+    );
 }
 
 /// A session reports to the orchestrator by a name taken from its folder, so
@@ -355,6 +358,96 @@ fn a_long_portuguese_brief_keeps_the_address_and_the_rules_whole() {
     assert!(tight.contains("x…\n\n## "), "the cut prompt is not marked");
 }
 
+/// Past six thousand characters of rules the brief keeps them whole — the
+/// prohibition the project's own end with included — and the prompt gives up
+/// its tail instead.
+#[test]
+fn rules_past_six_thousand_characters_go_whole() {
+    let dir = tempfile::tempdir().expect("dir");
+    let folder = dir.path().join("orchestrator/claude/workspace");
+    std::fs::create_dir_all(folder.join("context")).expect("dirs");
+    let filler = "- Keep every commit one theme, its message in English.\n";
+    let general = filler.repeat(56);
+    let ban = "- NUNCA FAÇA DEPLOY SEM APROVAÇÃO EXPLÍCITA.";
+    let own = format!("{}{ban}\n", filler.repeat(56));
+    std::fs::write(
+        folder.join("context/preferences.md"),
+        format!("## Rules for sessions\n\n{general}\n## Rules for sessions: billing\n\n{own}"),
+    )
+    .expect("prefs");
+    let prompt = "x".repeat(7_500);
+    for locale in [en(), pt()] {
+        let brief = briefed(locale, &folder, &prompt, Some(BILLING), false);
+        assert!(
+            brief.chars().count() <= LONGEST_BRIEF,
+            "{}",
+            brief.chars().count()
+        );
+        assert!(brief.contains("`orchestrator-workspace`"), "{brief}");
+        assert!(brief.contains(general.trim()), "the general rules were cut");
+        assert!(
+            brief.ends_with(ban),
+            "the project's rules were cut: {brief}"
+        );
+        let said = brief.split("\n\n## ").next().expect("a heading follows");
+        assert!(said.ends_with('…'), "the cut prompt is not marked: {said}");
+        assert!(
+            said.chars().count() >= LEAST_PROMPT,
+            "{}",
+            said.chars().count()
+        );
+    }
+}
+
+/// Rules no brief can hold are never cut to fit: the brief says where they
+/// are, by the path the session reads them from, and the prompt keeps its
+/// floor.
+#[test]
+fn rules_no_brief_holds_say_where_they_are() {
+    let dir = tempfile::tempdir().expect("dir");
+    let folder = dir.path().join("orchestrator/claude/workspace");
+    std::fs::create_dir_all(folder.join("context")).expect("dirs");
+    let filler = "- This line says NEVER-IN-A-BRIEF and stays in the file.\n";
+    // Each section under the 4 000 an entry may hold: it is the three
+    // together no brief has room for.
+    let held = filler.repeat(68);
+    std::fs::write(
+        folder.join("context/preferences.md"),
+        format!(
+            "## Rules for sessions\n\n{held}\n## Rules for sessions: billing\n\n{held}\n\n{held}"
+        ),
+    )
+    .expect("prefs");
+    let prompt = "z".repeat(7_800);
+    for locale in [en(), pt()] {
+        let brief = briefed(locale, &folder, &prompt, Some(BILLING), false);
+        assert!(
+            brief.chars().count() <= LONGEST_BRIEF,
+            "{}",
+            brief.chars().count()
+        );
+        assert!(brief.contains("`orchestrator-workspace`"), "{brief}");
+        let at = log_file(&folder, "preferences").expect("the preferences file");
+        assert!(
+            brief.contains(&at.display().to_string()),
+            "the brief does not say where the rules are: {brief}"
+        );
+        assert!(brief.contains("Rules for sessions: billing"), "{brief}");
+        assert!(
+            !brief.contains("NEVER-IN-A-BRIEF"),
+            "a rule was cut into the brief: {brief}"
+        );
+        assert_eq!(brief.matches("\n\n## Rules for sessions\n\n").count(), 1);
+        let said = brief.split("\n\n## ").next().expect("a heading follows");
+        assert!(said.ends_with('…'), "the cut prompt is not marked: {said}");
+        assert!(
+            said.chars().count() >= LEAST_PROMPT,
+            "{}",
+            said.chars().count()
+        );
+    }
+}
+
 /// Near the ceiling the rules still go whole, down to the prohibition they
 /// end with: the prompt gives up its tail, with a mark that it did.
 #[test]
@@ -384,4 +477,49 @@ fn near_the_ceiling_the_rules_go_whole_and_the_prompt_is_cut() {
         assert!(brief.ends_with(&format!("\n\n## Rules for sessions\n\n{rules}")));
         assert!(brief.contains("y…\n\n## "), "the cut prompt is not marked");
     }
+}
+
+/// A session on a host cannot read the preferences: rules no brief holds
+/// refuse it, saying how much they are and how much fits, and rules a brief
+/// holds go in it whole.
+#[test]
+fn a_host_session_is_refused_rules_no_brief_holds() {
+    let dir = tempfile::tempdir().expect("dir");
+    let folder = dir.path().join("orchestrator/claude/workspace");
+    std::fs::create_dir_all(folder.join("context")).expect("dirs");
+    let filler = "- This line says NEVER-IN-A-BRIEF and stays in the file.\n";
+    let held = filler.repeat(68);
+    std::fs::write(
+        folder.join("context/preferences.md"),
+        format!(
+            "## Rules for sessions\n\n{held}\n## Rules for sessions: billing\n\n{held}\n\n{held}"
+        ),
+    )
+    .expect("prefs");
+    for locale in [en(), pt()] {
+        let refused =
+            super::briefed_on_host(locale, &folder, "Go.", Some(BILLING)).expect_err("refused");
+        let room = LONGEST_BRIEF - LEAST_PROMPT;
+        let sizes: Vec<usize> = refused
+            .split(|one: char| !one.is_ascii_digit())
+            .filter(|run| !run.is_empty())
+            .filter_map(|run| run.parse().ok())
+            .collect();
+        assert!(sizes.contains(&room), "{refused}");
+        assert!(
+            sizes.iter().any(|size| *size > room),
+            "how much the rules are is not said: {refused}"
+        );
+        assert!(refused.contains("preferences.md"), "{refused}");
+        assert!(refused.contains("shorten"), "{refused}");
+    }
+    let (_small, folder) = preferences_in(&format!(
+        "{RULES_LAST}\n## Rules for sessions: billing\n- Deploy only after the gate.\n"
+    ));
+    assert_eq!(
+        super::briefed_on_host(en(), &folder, "Go.", Some(BILLING)).expect("briefed"),
+        format!(
+            "Go.\n\n{GENERAL}\n\n## Rules for sessions: billing\n\n- Deploy only after the gate."
+        )
+    );
 }

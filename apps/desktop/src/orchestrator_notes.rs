@@ -271,9 +271,10 @@ pub(crate) fn report_line(locale: SessionLocale, name: &str, send_message: bool)
 }
 
 /// A session's brief, with whom to report to, the person's standing rules
-/// and those of the session's own project after it — cut to what still
-/// fits, so they never make a brief too long to start. Written in the
-/// language of the session being started, held from its own start.
+/// and those of the session's own project after it. The rules go whole or
+/// the brief says where they are — never cut, for a session that lost a rule
+/// to lack of room does not know it lost it. Written in the language of the
+/// session being started, held from its own start.
 /// A session that reports `by_bus` is one devpit keeps, with no SendMessage
 /// to the orchestrator.
 pub(crate) fn briefed(
@@ -283,76 +284,131 @@ pub(crate) fn briefed(
     project: Option<ProjectName>,
     by_bus: bool,
 ) -> String {
+    // A session here can read the file its rules live in; only one on a
+    // host cannot, and only that one is refused them.
     briefed_with(
         locale,
         folder,
         prompt,
         project,
         report_to(locale, folder, by_bus),
+        false,
     )
+    .expect("a session here is pointed at its rules, never refused them")
 }
 
 /// [`briefed`] for a session on a host, which nothing of devpit's reaches:
-/// the person's rules, and no way of reporting back it could not use.
+/// the person's rules, and no way of reporting back it could not use — or
+/// nothing, with why, when the rules cannot go in a brief: a host cannot
+/// read them where they live, so they have to be shortened there.
 pub(crate) fn briefed_on_host(
     locale: SessionLocale,
     folder: &Path,
     prompt: &str,
     project: Option<ProjectName>,
-) -> String {
-    briefed_with(locale, folder, prompt, project, None)
+) -> Result<String, String> {
+    briefed_with(locale, folder, prompt, project, None, true)
 }
 
 /// The address and the rules are made room for first and never cut: past the
-/// ceiling the prompt gives up its tail, marked with "…", and a block that
-/// would leave it too little goes out whole. The address's heading is the session's language; "Rules for sessions" is
-/// the one the parser reads and stays as written in every language.
+/// ceiling the prompt gives up its tail, marked with "…", and rules that
+/// would leave it less than its share go out as where they are, for the
+/// session to read before anything else. A session on a host, which cannot
+/// read them there, is refused instead. The address's heading is the
+/// session's language; "Rules for sessions" is the one the parser reads and
+/// stays as written in every language.
 fn briefed_with(
     locale: SessionLocale,
     folder: &Path,
     prompt: &str,
     project: Option<ProjectName>,
     report: Option<String>,
-) -> String {
+    on_host: bool,
+) -> Result<String, String> {
     if prompt.trim().is_empty() {
-        return prompt.to_owned();
+        return Ok(prompt.to_owned());
     }
-    let preferences = log_file(folder, "preferences")
+    let preferences_file = log_file(folder, "preferences");
+    let preferences = preferences_file
+        .as_deref()
         .and_then(|file| std::fs::read_to_string(file).ok())
         .unwrap_or_default();
-    let added = [
-        (t_for(locale.locale(), "brief.reportingBack", &[]), report),
-        ("Rules for sessions".to_owned(), rules_in(&preferences)),
-        (
-            format!("Rules for sessions: {}", project.map_or("", |one| one.name)),
-            project.and_then(|one| project_rules_in(&preferences, one)),
-        ),
+    let address = report.map(|line| {
+        format!(
+            "\n\n## {}\n\n{line}",
+            t_for(locale.locale(), "brief.reportingBack", &[])
+        )
+    });
+    let rules = [
+        rules_in(&preferences).map(|body| format!("\n\n## Rules for sessions\n\n{body}")),
+        project
+            .and_then(|one| project_rules_in(&preferences, one))
+            .map(|body| {
+                format!(
+                    "\n\n## Rules for sessions: {}\n\n{body}",
+                    project.map_or("", |one| one.name)
+                )
+            }),
     ];
-    let mut blocks: Vec<String> = added
-        .into_iter()
-        .filter_map(|(heading, body)| Some(format!("\n\n## {heading}\n\n{}", body?)))
-        .collect();
+    let held = |block: &Option<String>| block.as_ref().map_or(0, |one| one.chars().count());
+    let blocks: Vec<String> =
+        if held(&address) + rules.iter().map(held).sum::<usize>() > LONGEST_BRIEF - LEAST_PROMPT {
+            if on_host {
+                return Err(format!(
+                    "the rules for sessions take {} characters and a brief has room for {}: \
+                     shorten them in context/preferences.md",
+                    rules.iter().map(held).sum::<usize>(),
+                    LONGEST_BRIEF - LEAST_PROMPT
+                ));
+            }
+            // The rules stay whole where they are: one cut to fit is a rule
+            // the session does not know it has.
+            let file = preferences_file.expect("\"preferences\" is one of the logs");
+            address
+                .into_iter()
+                .chain([where_the_rules_are(locale, &file, project)])
+                .collect()
+        } else {
+            address
+                .into_iter()
+                .chain(rules.into_iter().flatten())
+                .collect()
+        };
     if blocks.is_empty() {
-        return prompt.to_owned();
+        return Ok(prompt.to_owned());
     }
-    // A block goes whole or not at all: the last ones give way only when
-    // they would leave the prompt less than its share.
-    let length = |blocks: &[String]| blocks.iter().map(|one| one.chars().count()).sum::<usize>();
-    while length(&blocks) > LONGEST_BRIEF - LEAST_PROMPT {
-        blocks.pop();
-    }
-    let room = LONGEST_BRIEF - length(&blocks);
+    let room = LONGEST_BRIEF - blocks.iter().map(|one| one.chars().count()).sum::<usize>();
     let prompt = prompt.trim_end();
     let mut brief = match prompt.chars().count() > room {
         true => prompt.chars().take(room - 1).chain(['…']).collect(),
         false => prompt.to_owned(),
     };
     brief.extend(blocks);
-    brief
+    Ok(brief)
+}
+
+/// What a brief says in place of rules that do not fit in it: where they
+/// are, for the session to read before anything else it does. The headings
+/// it names are the ones the parser reads, as written in every language.
+fn where_the_rules_are(locale: SessionLocale, file: &Path, project: Option<ProjectName>) -> String {
+    let at = file.display().to_string();
+    let own = project.map_or(String::new(), |one| {
+        t_for(
+            locale.locale(),
+            "brief.rulesInFileProject",
+            &[("project", one.name)],
+        )
+    });
+    let said = t_for(
+        locale.locale(),
+        "brief.rulesInFile",
+        &[("file", &at), ("own", &own)],
+    );
+    format!("\n\n## Rules for sessions\n\n{said}")
 }
 
 /// What of the prompt a brief keeps, however long the rules after it.
-const LEAST_PROMPT: usize = 2000;
+const LEAST_PROMPT: usize = 1000;
 
 #[cfg(test)]
 #[path = "orchestrator_notes_tests.rs"]

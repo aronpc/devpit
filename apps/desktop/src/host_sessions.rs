@@ -151,7 +151,7 @@ pub(crate) fn planned(
             id: &project.id,
             name: &project.name,
         }),
-    );
+    )?;
     let line = launch_line(
         &crate::opening::base_of(runs_as),
         &name,

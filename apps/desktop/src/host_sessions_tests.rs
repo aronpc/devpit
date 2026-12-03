@@ -289,6 +289,43 @@ fn a_start_on_a_host_is_planned_with_the_production_gate_and_brief() {
     );
 }
 
+/// A start on a host whose rules no brief holds is refused: the host cannot
+/// read the preferences they live in.
+#[test]
+fn a_start_on_a_host_with_rules_no_brief_holds_is_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (store, project_id) = linked(&dir);
+    let mut project = site(&dir);
+    project.id = project_id;
+    std::fs::create_dir_all(dir.path().join("context")).expect("context");
+    // Sections each under the 4 000 one may hold: the two together are what
+    // no brief has room for.
+    let held = "- Hold the line, wherever the brief ends.\n".repeat(95);
+    std::fs::write(
+        dir.path().join("context/preferences.md"),
+        format!("## Rules for sessions\n\n{held}\n## Rules for sessions: site\n\n{held}"),
+    )
+    .expect("prefs");
+    let refused = planned(
+        en(),
+        &store,
+        dir.path(),
+        &project,
+        "claude",
+        "claude",
+        &Asked {
+            host: "staging",
+            prompt: "Fix the total.",
+            name: Some("fix-it"),
+            model: None,
+            card: None,
+            confirmed: false,
+        },
+    )
+    .expect_err("planned");
+    assert!(refused.contains("shorten"), "{refused}");
+}
+
 /// A project on no host is listed as before: no hosts to add.
 #[test]
 fn a_project_on_no_host_lists_none() {
