@@ -18,8 +18,8 @@ export function DocPeek({ path, onOpen, onClose }: { path: string; onOpen: (path
   const file = useFile(path)
   const name = path.split('/').pop() ?? path
   /* The reading can name a file other than the one asked for — an
-     orchestrator's artifact, found in a project it is linked to — and the
-     tab opens by the path the reading returned, read-only there. */
+     orchestrator's artifact, found in a project it is linked to — and both
+     the tab and the document's links go by the path it returned. */
   const openAt = file.file?.path ?? path
   const text = file.file?.text ?? null
   const markdown = /\.(md|markdown|mdx)$/i.test(path)
@@ -53,6 +53,14 @@ export function DocPeek({ path, onOpen, onClose }: { path: string; onOpen: (path
     window.addEventListener('pointerup', up)
   }
 
+  /* No tab before the reading answers: the tab goes by the path it returns,
+     and until then the only path around is the one that was asked for. */
+  const openTab = (): void => {
+    if (!file.file) return
+    show('file', { id: `file:${openAt}`, path: openAt, title: name })
+    onClose()
+  }
+
   return (
     <aside className="peek" ref={side} aria-label={t('workspace.peek.preview', { name })}>
       <div
@@ -72,7 +80,7 @@ export function DocPeek({ path, onOpen, onClose }: { path: string; onOpen: (path
           className="sq26"
           title={t('workspace.peek.openTab')}
           aria-label={t('workspace.peek.openTab')}
-          onClick={() => (show('file', { id: `file:${openAt}`, path: openAt, title: name }), onClose())}
+          onClick={openTab}
         >
           <Icon size="s"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></Icon>
         </button>
@@ -87,8 +95,8 @@ export function DocPeek({ path, onOpen, onClose }: { path: string; onOpen: (path
           <p className="peek__note">{file.file?.notShown ?? t('workspace.peek.reading')}</p>
         ) : markdown ? (
           /* A link beside this document means the file beside the document,
-             so the destination is resolved against it here. */
-          <Markdown source={text} path={path} opens={(here) => onOpen(resolved(path, here))} />
+             where the reading found it — not where it was asked for. */
+          <Markdown source={text} path={openAt} opens={(here) => onOpen(resolved(openAt, here))} />
         ) : (
           <pre className="peek__text">{text}</pre>
         )}

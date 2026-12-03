@@ -102,10 +102,8 @@ function Answer({
   const changed = message.parts.flatMap((part) => (part.kind === 'changes' ? part.files : []))
   const show = useShellPick((shell) => shell.show)
   const orchestrator = useShellPick((shell) => shell.project?.orchestrator ?? null)
-  /* A path the answer or a tool row names: `~` is the person's own folder,
-     an orchestrator's chat reads a relative path through the orchestrator
-     itself — its linked projects are searched behind that same read — and
-     everything else is read where the conversation runs. */
+  /* `~` is the person's own folder, a relative path in an orchestrator's chat
+     is read through the orchestrator, and the rest where the conversation runs. */
   const opens = useCallback(
     (here: string): void => {
       const hand = (path: string): void => {

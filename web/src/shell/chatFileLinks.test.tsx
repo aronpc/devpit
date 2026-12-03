@@ -176,6 +176,40 @@ describe('an artifact the read found in a linked project', () => {
     expect(took.fileWrite).toEqual([])
   })
 
+  it('#5746 opens no tab while the read is out, then the returned path, read-only, and no write reaches the orchestrator', async () => {
+    shell.project = ORCHESTRATOR
+    answers.byProjectPath['docs/notes.txt'] = contents(`${ARTIFACT}/docs/notes.txt`, { text: 'the artifact', kind: 'text' })
+    answers.byFullPath[`${ARTIFACT}/docs/notes.txt`] = contents(`${ARTIFACT}/docs/notes.txt`, { text: 'the artifact', kind: 'text' })
+    inPane(<Beside message={answer('Saved `docs/notes.txt`.')} folder="/w/orch" />)
+    fireEvent.click(screen.getByRole('button', { name: 'docs/notes.txt' }))
+    /* Still the same tick: the read has not answered, so the only path around
+       is the one that was asked for. */
+    fireEvent.click(screen.getByRole('button', { name: 'Open as a tab' }))
+    expect(opened).toEqual([])
+    await waitFor(() => expect(took.fileRead).toEqual([['orch', null, 'docs/notes.txt']]))
+    fireEvent.click(screen.getByRole('button', { name: 'Open as a tab' }))
+    const tab = opened.at(-1)!.tab
+    expect(tab.path).toBe(`${ARTIFACT}/docs/notes.txt`)
+    cleanup()
+    inPane(<FilePane tab={{ ...tab, kind: 'file' } as never} />)
+    const field = (await screen.findByRole('textbox')) as HTMLTextAreaElement
+    expect(field.readOnly).toBe(true)
+    fireEvent.change(field, { target: { value: 'tampered' } })
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    expect(took.fileWrite).toEqual([])
+  })
+
+  it("#5747 opens a link in a linked project's document beside the returned path, not the orchestrator's root", async () => {
+    shell.project = ORCHESTRATOR
+    answers.byProjectPath['docs/a.md'] = contents(`${ARTIFACT}/docs/a.md`, { text: 'See [b](./b.md).' })
+    answers.byFullPath[`${ARTIFACT}/docs/b.md`] = contents(`${ARTIFACT}/docs/b.md`)
+    inPane(<Beside message={answer('Open [a](docs/a.md).')} folder="/w/orch" />)
+    fireEvent.click(screen.getByRole('button', { name: 'a' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'b' }))
+    await waitFor(() => expect(took.pathRead).toEqual([[`${ARTIFACT}/docs/b.md`]]))
+    expect(took.fileRead).toEqual([['orch', null, 'docs/a.md']])
+  })
+
   it('#5624 streams the artifact\'s media by that path, outside every project', async () => {
     shell.project = ORCHESTRATOR
     answers.byProjectPath['video/clip.mp4'] = contents(`${ARTIFACT}/video/clip.mp4`, { kind: 'video', text: null, bytes: 5_000_000 })
@@ -188,6 +222,16 @@ describe('an artifact the read found in a linked project', () => {
     cleanup()
     inPane(<FilePane tab={{ ...tab, kind: 'file' } as never} />)
     await waitFor(() => expect(took.mediaOpen).toEqual([[null, `${ARTIFACT}/video/clip.mp4`]]))
+  })
+})
+
+describe("a markdown tab's preview", () => {
+  it('#5748 opens ./b.md as the b.md tab, as before the conversation opened links as written', async () => {
+    shell.project = { id: 'p' }
+    answers.byProjectPath['docs/a.md'] = contents('docs/a.md', { text: 'See [b](./b.md).' })
+    inPane(<FilePane tab={{ id: 'file:docs/a.md', kind: 'file', path: 'docs/a.md', title: 'a.md' } as never} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'b' }))
+    expect(opened).toEqual([{ where: 'file', tab: { id: 'file:b.md', path: 'b.md' } }])
   })
 })
 

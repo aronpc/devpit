@@ -48,8 +48,13 @@ export function Markdown({
   /* Once here, not in every link: a long answer has hundreds of them. */
   const show = useShellPick((shell) => shell.show)
   const opener = useCallback(
-    (here: string) => (opens ? opens(here) : show('file', { id: `file:${here}`, path: here })),
-    [opens, show],
+    (here: string) => {
+      if (opens) return opens(here)
+      /* No `opens` is a tab's preview: normalized, so `./b.md` and `b.md` open the same tab. */
+      const at = resolved(path ?? '', here)
+      show('file', { id: `file:${at}`, path: at })
+    },
+    [opens, path, show],
   )
   /* Text that only grew is read from its last open block on, not from the top. */
   const was = useRef<Parsed | null>(null)
