@@ -49,6 +49,15 @@ describe("a card's review findings", () => {
     expect(cardDiff).not.toHaveBeenCalled()
   })
 
+  it('are still offered when the checkout has nothing changed', async () => {
+    cardDiff.mockResolvedValue({ data: { files: [], diff: '' } })
+    cardFindings.mockResolvedValue({ data: REVIEW })
+    render(<CardDiff cardId="card_8" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Show what changed' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'False positive' }))
+    await waitFor(() => expect(findingDismiss).toHaveBeenCalledWith('devflow:card_8/20261127T195214Z', 0, true))
+  })
+
   it('draws nothing on a card with no checkout and no review', async () => {
     cardFindings.mockResolvedValue({ data: { reviews: [] } })
     const { container } = render(<CardDiff cardId="card_8" checkout={false} />)

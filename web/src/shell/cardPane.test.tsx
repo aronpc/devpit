@@ -71,7 +71,9 @@ vi.mock('./CardElsewhere', () => ({ CardElsewhere: () => null }))
 vi.mock('./CardWork', () => ({ CardWork: () => null }))
 vi.mock('./CardSessions', () => ({ CardSessions: () => null }))
 vi.mock('./CardSessionHistory', () => ({ CardSessionHistory: () => null }))
-vi.mock('./CardDiff', () => ({ CardDiff: () => null }))
+vi.mock('./CardDiff', () => ({
+  CardDiff: ({ checkout }: { checkout: boolean }) => <div data-testid="card-diff" data-checkout={String(checkout)} />,
+}))
 vi.mock('./CardDevflow', () => ({ CardDevflow: () => null }))
 vi.mock('./Attachments', () => ({ Attachments: () => null }))
 vi.mock('./Comments', () => ({ Comments: () => <div>comments</div> }))
@@ -91,6 +93,12 @@ beforeEach(() => {
 
 const title = (): HTMLInputElement => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
 const backdrop = (): Element => document.querySelector('.cardp')!
+
+describe('a card with no checkout of its own', () => {
+  it("still mounts its review's findings, told there is no checkout", () => {
+    expect(screen.getByTestId('card-diff').dataset.checkout).toBe('false')
+  })
+})
 
 describe('what Escape means in an open card', () => {
   it('is decided by what is over the card and what has the keyboard', () => {

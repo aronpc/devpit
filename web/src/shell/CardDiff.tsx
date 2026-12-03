@@ -89,8 +89,9 @@ export function CardDiff({ cardId, checkout = true }: { cardId: string; checkout
         <p className="pref__d">{t('card.nothingChanged')}</p>
       )}
 
-      {raw && notes.length > 0 && <Tally notes={notes} />}
-      {raw && <DiffFiles diff={raw} notes={notes} onDismiss={onDismiss} />}
+      {/* An empty diff still has its review's findings to set aside. */}
+      {raw !== null && notes.length > 0 && <Tally notes={notes} />}
+      {raw !== null && <DiffFiles diff={raw} notes={notes} onDismiss={onDismiss} />}
     </section>
   )
 }
