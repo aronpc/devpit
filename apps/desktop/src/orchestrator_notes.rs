@@ -521,20 +521,13 @@ fn where_all_the_rules_are(
     format!("\n\n## Rules for sessions\n\n{said}")
 }
 
-/// The project as the bounded notice names it: its name said flat — a line
-/// break or a backtick in the person's own text must not break the notice's
+/// The project as the bounded notice names it: its name exactly as the
+/// person wrote it, for a heading may name the project by that name alone
+/// and a name retold is a heading the session will not find — said as one
+/// quoted line, a line break written `\n`, so it cannot break the notice's
 /// shape — beside its id, which devpit itself makes.
 fn said_project(project: ProjectName) -> String {
-    let flat = project
-        .name
-        .chars()
-        .map(|one| match one {
-            '`' => '\'',
-            said if said.is_control() => ' ',
-            said => said,
-        })
-        .collect::<String>();
-    format!("`{flat}` (id `{}`)", project.id)
+    format!("{:?} (id `{}`)", project.name, project.id)
 }
 
 /// What of the task a brief keeps, however long the rules — or a host's

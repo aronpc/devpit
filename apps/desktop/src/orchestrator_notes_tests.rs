@@ -552,7 +552,7 @@ fn too_many_sections_to_cite_send_the_session_to_the_file_itself() {
         );
         assert!(!brief.contains('…'), "something was cut to fit: {brief}");
         assert!(
-            brief.ends_with(&format!("`{}` (id `{}`).", BILLING.name, BILLING.id)),
+            brief.ends_with(&format!("\"{}\" (id `{}`).", BILLING.name, BILLING.id)),
             "the notice does not end whole, naming the project: {brief}"
         );
         // A long task keeps its floor, cut and marked.
@@ -632,14 +632,17 @@ fn a_heading_too_long_to_cite_leaves_a_notice_that_names_no_heading() {
     }
 }
 
-/// The bounded notice names the project as the person wrote it, but said
-/// flat: a backtick or a line break in the name must not break the notice's
-/// own shape.
+/// The bounded notice names the project exactly as the person wrote it: a
+/// section headed by that name alone is still one the session can find. A
+/// backtick stays a backtick, and a line break is written out rather than
+/// made, so the notice keeps its own shape.
 #[test]
-fn the_bounded_notice_names_a_hostile_project_name_said_flat() {
+fn the_bounded_notice_names_the_project_as_the_person_wrote_it() {
     let dir = tempfile::tempdir().expect("dir");
     let folder = dir.path().join("orchestrator/claude/workspace");
     std::fs::create_dir_all(folder.join("context")).expect("dirs");
+    // The long section names the project by id among many; the last one by
+    // its name alone, backtick and all.
     let heading = format!(
         "## Rules for sessions: {}prj_billing",
         "other, ".repeat(1_300)
@@ -647,21 +650,33 @@ fn the_bounded_notice_names_a_hostile_project_name_said_flat() {
     std::fs::write(
         folder.join("context/preferences.md"),
         format!(
-            "{heading}\n\n{}\n\n## Rules for sessions: prj_billing\n\n- Never deploy without approval.",
+            "{heading}\n\n{}\n\n## Rules for sessions: bill`ing\n\n- Never deploy without approval.",
             "o".repeat(7_100)
         ),
     )
     .expect("prefs");
-    let hostile = ProjectName {
+    let ticked = ProjectName {
         id: "prj_billing",
-        name: "bill`ing\nwith a break",
+        name: "bill`ing",
     };
-    let brief = briefed(en(), &folder, "Go.", Some(hostile), false);
+    let brief = briefed(en(), &folder, "Go.", Some(ticked), false);
     assert!(
         brief.ends_with(
             "the general one and every one that names this project, \
-                         `bill'ing with a break` (id `prj_billing`)."
+             \"bill`ing\" (id `prj_billing`)."
         ),
+        "{brief}"
+    );
+    assert!(!brief.contains("Never deploy"), "{brief}");
+
+    // A line break in the name is written, never made.
+    let broken = ProjectName {
+        id: "prj_billing",
+        name: "bill`ing\nwith a break",
+    };
+    let brief = briefed(en(), &folder, "Go.", Some(broken), false);
+    assert!(
+        brief.ends_with("\"bill`ing\\nwith a break\" (id `prj_billing`)."),
         "{brief}"
     );
 }
