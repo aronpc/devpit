@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { Markdown } from './MarkdownView'
+import { resolved } from './markdown'
 import { keepWidth, keptWidth, PEEK_DEFAULT, peekWidth } from './peekWidth'
 import { useFile } from './useFile'
 import { useShellPick } from './shellStore'
@@ -16,6 +17,10 @@ export function DocPeek({ path, onOpen, onClose }: { path: string; onOpen: (path
   const show = useShellPick((shell) => shell.show)
   const file = useFile(path)
   const name = path.split('/').pop() ?? path
+  /* The reading can name a file other than the one asked for — an
+     orchestrator's artifact, found in a project it is linked to — and the
+     tab opens by the path the reading returned, read-only there. */
+  const openAt = file.file?.path ?? path
   const text = file.file?.text ?? null
   const markdown = /\.(md|markdown|mdx)$/i.test(path)
   const side = useRef<HTMLElement>(null)
@@ -67,7 +72,7 @@ export function DocPeek({ path, onOpen, onClose }: { path: string; onOpen: (path
           className="sq26"
           title={t('workspace.peek.openTab')}
           aria-label={t('workspace.peek.openTab')}
-          onClick={() => (show('file', { id: `file:${path}`, path, title: name }), onClose())}
+          onClick={() => (show('file', { id: `file:${openAt}`, path: openAt, title: name }), onClose())}
         >
           <Icon size="s"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></Icon>
         </button>
@@ -81,7 +86,9 @@ export function DocPeek({ path, onOpen, onClose }: { path: string; onOpen: (path
         ) : text === null ? (
           <p className="peek__note">{file.file?.notShown ?? t('workspace.peek.reading')}</p>
         ) : markdown ? (
-          <Markdown source={text} path={path} opens={onOpen} />
+          /* A link beside this document means the file beside the document,
+             so the destination is resolved against it here. */
+          <Markdown source={text} path={path} opens={(here) => onOpen(resolved(path, here))} />
         ) : (
           <pre className="peek__text">{text}</pre>
         )}

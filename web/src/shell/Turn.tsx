@@ -6,6 +6,7 @@ import { acts, doing, tally, type Act } from './acts'
 import { joined, metaOf } from './chat'
 import { CopyButton } from './CopyButton'
 import type { Message, Part } from '../gen/bindings'
+import { homeFolder } from './homeFolder'
 import { inFolder } from './markdown'
 import { Markdown } from './MarkdownView'
 import { useShellPick } from './shellStore'
@@ -17,6 +18,7 @@ import { TurnDrafts } from './TurnDrafts'
 import { TurnChanges } from './TurnChangesView'
 import { answerOf, compactedAt, millis, outcome, segments, statusOf, took, type Segment } from './turnFold'
 import { foldOf, useDisclosed } from './useDisclosed'
+import { openable } from './terminalLinks'
 import { t } from '../i18n'
 import { Icon } from './Icon'
 
@@ -99,14 +101,25 @@ function Answer({
   const hides = !live && !failed && shown.some((one, at) => at !== answer && (one.kind === 'prose' || rows(one).length > 0))
   const changed = message.parts.flatMap((part) => (part.kind === 'changes' ? part.files : []))
   const show = useShellPick((shell) => shell.show)
-  /* A path the answer or a tool row names, read where the conversation runs. */
+  const orchestrator = useShellPick((shell) => shell.project?.orchestrator ?? null)
+  /* A path the answer or a tool row names: `~` is the person's own folder,
+     an orchestrator's chat reads a relative path through the orchestrator
+     itself — its linked projects are searched behind that same read — and
+     everything else is read where the conversation runs. */
   const opens = useCallback(
     (here: string): void => {
-      const path = inFolder(folder, here)
-      if (onOpen) onOpen(path)
-      else show('file', { id: `file:${path}`, path })
+      const hand = (path: string): void => {
+        if (onOpen) onOpen(path)
+        else show('file', { id: `file:${path}`, path })
+      }
+      if (here.startsWith('~/')) {
+        void homeFolder().then((home) => hand(openable(here, home, null, null)))
+        return
+      }
+      if (orchestrator && !here.startsWith('/')) hand(here)
+      else hand(inFolder(folder, here))
     },
-    [folder, onOpen, show],
+    [folder, onOpen, show, orchestrator],
   )
 
   return (

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { Skill } from '../gen/bindings'
 import { ask, commands } from './live'
 import { Markdown } from './MarkdownView'
+import { resolved } from './markdown'
 import { useCopied } from './useCopied'
 import { t } from '../i18n'
 import { Icon } from './Icon'
@@ -76,13 +77,14 @@ export function SkillDoc({
 
       {error && <p className="sk__what">{error}</p>}
       {/* A link beside a SKILL.md is a file outside every project, so it is
-          handed to the desktop rather than opened as a tab — a tab would
-          resolve it against the project and refuse. */}
+          resolved against the document and handed to the desktop rather than
+          opened as a tab — a tab would resolve it against the project and
+          refuse. */}
       {body !== null && (
         <Markdown
           source={body}
           path={skill.path}
-          opens={(path) => void ask(() => commands.pathOpen(path))}
+          opens={(here) => void ask(() => commands.pathOpen(resolved(skill.path, here)))}
         />
       )}
       <div className="sk__file">{skill.path}</div>

@@ -39,11 +39,10 @@ export function Markdown({
   path?: string
   /** Still being written: its last block closes what it left open. */
   live?: boolean
-  /* What a link to a file beside this document means. Absent, it is a file in
-     the project, which is what every caller but one wants. The exception is a
-     `SKILL.md`, which lives outside every project — its neighbours cannot be
-     opened as tabs, and following one as if they could ends in a refusal the
-     reader cannot act on. */
+  /* Where a clicked link to a file goes, its destination as it was written:
+     the conversation's own answer opens it by what it says, a document
+     resolves it beside itself, and a `SKILL.md` — outside every project —
+     hands it to the desktop rather than open a tab that would refuse it. */
   opens?: (path: string) => void
 }): React.JSX.Element {
   /* Once here, not in every link: a long answer has hundreds of them. */
@@ -159,7 +158,7 @@ function Bit({ span, path }: { span: Span; path: string }): React.JSX.Element {
       if (target === 'text') return <span title={span.href}>{span.text}</span>
       /* The web opens in the system browser: the window is not a browser and must not become one. */
       const open = (): void =>
-        target === 'web' ? void ask(() => commands.urlOpen(span.href)).then(went) : opens?.(resolved(path, span.href))
+        target === 'web' ? void ask(() => commands.urlOpen(span.href)).then(went) : opens?.(span.href)
       return <button className="md__a" title={target === 'web' ? span.href : undefined} onClick={open}>{span.text}</button>
     }
     default:
