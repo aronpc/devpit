@@ -77,9 +77,12 @@ conversation starts where this one ended:
   adds to the brief of every session you start, so a standing rule ("never
   push to main") need not be repeated in each brief; what it keeps under
   `## Rules for sessions: <project>` (its name or id, several separated by
-  commas) goes only with that project's sessions. `devpit_log` writes a
-  preference to the log, never into those rules: pass `section: "rules"`
-  for a rule every session keeps, or `project` for one project's.
+  commas) goes only with that project's sessions. Rules that would not fit
+  in a brief go as a notice to read this file instead; on a host, where the
+  file cannot be read, the start is refused until they are shortened.
+  `devpit_log` writes a preference to the log, never into those rules: pass
+  `section: "rules"` for a rule every session keeps, or `project` for one
+  project's.
 - `decisions/<yyyy-mm-dd>-<slug>.md` — one decision each: the question, what
   was chosen, why, and what was ruled out. Decided with the person, never
   alone.

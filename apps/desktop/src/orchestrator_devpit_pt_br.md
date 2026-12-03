@@ -78,9 +78,12 @@ a próxima conversa começar onde esta terminou:
   ao brief de toda sessão que você iniciar, de modo que uma regra permanente
   ("nunca push na main") não precisa se repetir em cada brief; o que estiver
   sob `## Rules for sessions: <project>` (seu nome ou id, vários separados por
-  vírgulas) vai só para as sessões desse projeto. `devpit_log` escreve uma
-  preferência no log, nunca nessas regras: passe `section: "rules"` para uma
-  regra de toda sessão, ou `project` para a de um projeto.
+  vírgulas) vai só para as sessões desse projeto. Regras que não caberiam
+  num brief viram um aviso para ler este arquivo; num host, onde o arquivo
+  não pode ser lido, o início é recusado até que sejam encurtadas.
+  `devpit_log` escreve uma preferência no log, nunca nessas regras: passe
+  `section: "rules"` para uma regra de toda sessão, ou `project` para a de
+  um projeto.
 - `decisions/<yyyy-mm-dd>-<slug>.md` — uma decisão por arquivo: a pergunta, o
   que foi escolhido, por quê, e o que foi descartado. Decidida com a pessoa,
   nunca sozinho.

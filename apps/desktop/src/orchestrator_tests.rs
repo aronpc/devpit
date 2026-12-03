@@ -314,6 +314,28 @@ fn a_folder_born_in_portuguese_gets_the_pt_br_briefs_and_keeps_the_read_headings
     assert!(brief.contains("`## Rules for sessions: <project>`"));
 }
 
+/// The orchestrator's own text says what becomes of rules that will not fit
+/// in a brief — a notice to read the file, and on a host a refused start —
+/// in both languages, for both are its telling of it.
+#[test]
+fn the_orchestrators_text_says_what_becomes_of_rules_that_do_not_fit() {
+    for (said, notice, refused) in [
+        (
+            include_str!("orchestrator_devpit.md"),
+            "a notice to read this file",
+            "refused until they are shortened",
+        ),
+        (
+            include_str!("orchestrator_devpit_pt_br.md"),
+            "um aviso para ler este arquivo",
+            "recusado até que sejam encurtadas",
+        ),
+    ] {
+        assert!(said.contains(notice), "{said}");
+        assert!(said.contains(refused), "{said}");
+    }
+}
+
 /// One folder is one orchestrator's, so the birth of each of its sessions
 /// rewrites its files whole, in the language of the session being born. A
 /// language switched in Settings never reaches under one already running: the
