@@ -274,6 +274,26 @@ describe('an artifact the read found in a linked project', () => {
   })
 })
 
+describe('a relative tab the read answered from a linked artifact', () => {
+  it('is read-only, and nothing is written to the orchestrator', async () => {
+    shell.project = ORCHESTRATOR
+    answers.byProjectPath['docs/notes.txt'] = contents(`${ARTIFACT}/docs/notes.txt`, { text: 'the artifact', kind: 'text' })
+    inPane(<FilePane tab={{ id: 'file:docs/notes.txt', kind: 'file', path: 'docs/notes.txt', title: 'notes.txt' } as never} />)
+    const field = (await screen.findByRole('textbox')) as HTMLTextAreaElement
+    expect(field.value).toBe('the artifact')
+    expect(field.readOnly).toBe(true)
+    expect(took.fileWrite).toEqual([])
+  })
+
+  it("opens its document's links beside the artifact, not at the orchestrator's root", async () => {
+    shell.project = ORCHESTRATOR
+    answers.byProjectPath['docs/a.md'] = contents(`${ARTIFACT}/docs/a.md`, { text: 'See [b](./b.md).' })
+    inPane(<FilePane tab={{ id: 'file:docs/a.md', kind: 'file', path: 'docs/a.md', title: 'a.md' } as never} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'b' }))
+    expect(opened.at(-1)!.tab).toEqual({ id: `file:${ARTIFACT}/docs/b.md`, path: `${ARTIFACT}/docs/b.md` })
+  })
+})
+
 describe('the peek asked for a second file', () => {
   it('#5760 opens no tab of the file read before it while the second read is out, then the tab of what that read returned', async () => {
     shell.project = ORCHESTRATOR

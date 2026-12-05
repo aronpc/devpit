@@ -34,6 +34,10 @@ export function FilePane({ tab }: { tab: Tab }): React.JSX.Element {
 
   const mine = active?.id === tab.id
   const kind = edit.file?.kind
+  /* The full path the reading found it at, when that is outside the project:
+     a relative tab can be answered by a linked project's artifact. */
+  const shownAt = edit.file?.path ?? path
+  const outside = shownAt?.startsWith('/') ? shownAt : undefined
 
   /* The strip draws the cross and this pane holds the edit, so the answer to
      "would closing lose anything" has to travel between them. Cleared on the
@@ -127,7 +131,7 @@ export function FilePane({ tab }: { tab: Tab }): React.JSX.Element {
         {/* A document read by its full path — an artifact of a project linked
             to this one — opens its links beside it, by that path; a project
             file's preview keeps opening them as the project's own paths. */}
-        {kind === 'markdown' && preview && <Markdown source={edit.text} path={path?.startsWith('/') ? path : undefined} />}
+        {kind === 'markdown' && preview && <Markdown source={edit.text} path={outside} />}
 
         {editing && (
           <Code
@@ -135,8 +139,8 @@ export function FilePane({ tab }: { tab: Tab }): React.JSX.Element {
             language={path ? ofPath(path) : null}
             /* A file outside the project is shown, not edited: saving goes
                through the project it belongs to. */
-            onChange={path?.startsWith('/') ? undefined : edit.change}
-            readOnly={path?.startsWith('/')}
+            onChange={outside ? undefined : edit.change}
+            readOnly={outside !== undefined}
             line={line}
           />
         )}
