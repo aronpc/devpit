@@ -97,7 +97,7 @@ export function DocPeek({ path, onOpen, onClose }: { path: string; onOpen: (path
         ) : markdown ? (
           /* A link beside this document means the file beside the document,
              where the reading found it — not where it was asked for. */
-          <Markdown source={text} path={openAt} opens={(here) => onOpen(resolved(openAt, here))} />
+          <Markdown source={text} path={openAt} opens={(here, link) => onOpen(link ? resolved(openAt, here) : here)} />
         ) : (
           <pre className="peek__text">{text}</pre>
         )}

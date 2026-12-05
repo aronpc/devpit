@@ -27,7 +27,7 @@ import { t } from '../i18n'
 
 /* Context and not a prop: every node between the document and the one link
    would otherwise have to carry it down. */
-const Opening = createContext<((path: string) => void) | null>(null)
+const Opening = createContext<((path: string, link?: boolean) => void) | null>(null)
 
 export function Markdown({
   source,
@@ -39,19 +39,20 @@ export function Markdown({
   path?: string
   /** Still being written: its last block closes what it left open. */
   live?: boolean
-  /* Where a clicked link to a file goes, its destination as it was written:
-     the conversation's own answer opens it by what it says, a document
-     resolves it beside itself, and a `SKILL.md` — outside every project —
-     hands it to the desktop rather than open a tab that would refuse it. */
-  opens?: (path: string) => void
+  /* Where a clicked path goes, as it was written: the conversation's own
+     answer opens it by what it says, a document resolves only its links
+     beside itself (`link`) — a backticked path still names the project's
+     file — and a `SKILL.md`, outside every project, hands it to the desktop
+     rather than open a tab that would refuse it. */
+  opens?: (path: string, link: boolean) => void
 }): React.JSX.Element {
   /* Once here, not in every link: a long answer has hundreds of them. */
   const show = useShellPick((shell) => shell.show)
   const opener = useCallback(
-    (here: string) => {
-      if (opens) return opens(here)
+    (here: string, link = false) => {
+      if (opens) return opens(here, link)
       /* Normalized because `./b.md` and `b.md` are one file, and one file is one tab. */
-      const at = resolved(path ?? '', here)
+      const at = resolved(link ? (path ?? '') : '', here)
       show('file', { id: `file:${at}`, path: at })
     },
     [opens, path, show],
@@ -163,7 +164,7 @@ function Bit({ span, path }: { span: Span; path: string }): React.JSX.Element {
       if (target === 'text') return <span title={span.href}>{span.text}</span>
       /* The web opens in the system browser: the window is not a browser and must not become one. */
       const open = (): void =>
-        target === 'web' ? void ask(() => commands.urlOpen(span.href)).then(went) : opens?.(span.href)
+        target === 'web' ? void ask(() => commands.urlOpen(span.href)).then(went) : opens?.(span.href, true)
       return <button className="md__a" title={target === 'web' ? span.href : undefined} onClick={open}>{span.text}</button>
     }
     default:

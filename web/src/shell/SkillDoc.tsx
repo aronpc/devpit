@@ -84,7 +84,7 @@ export function SkillDoc({
         <Markdown
           source={body}
           path={skill.path}
-          opens={(here) => void ask(() => commands.pathOpen(resolved(skill.path, here)))}
+          opens={(here, link) => void ask(() => commands.pathOpen(link ? resolved(skill.path, here) : here))}
         />
       )}
       <div className="sk__file">{skill.path}</div>

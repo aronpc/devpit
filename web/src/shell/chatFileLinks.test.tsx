@@ -169,6 +169,17 @@ describe("a relative path in an orchestrator's conversation", () => {
     fireEvent.click(screen.getByRole('button', { name: 'b' }))
     await waitFor(() => expect(took.pathRead).toEqual([['/w/card/docs/a.md'], ['/w/card/docs/b.md']]))
   })
+
+  it("still opens a backticked path in that document as the project's file, never beside the document", async () => {
+    shell.project = { id: 'p' }
+    answers.byFullPath['/w/card/docs/a.md'] = contents('/w/card/docs/a.md', { text: 'See `src/x.ts`.' })
+    answers.byProjectPath['src/x.ts'] = contents('src/x.ts', { text: 'x', kind: 'text' })
+    inPane(<Beside message={answer('Open [a](docs/a.md).')} folder="/w/card" />)
+    fireEvent.click(screen.getByRole('button', { name: 'a' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'src/x.ts' }))
+    await waitFor(() => expect(took.fileRead).toEqual([['p', null, 'src/x.ts']]))
+    expect(took.pathRead).toEqual([['/w/card/docs/a.md']])
+  })
 })
 
 describe('an artifact the read found in a linked project', () => {
